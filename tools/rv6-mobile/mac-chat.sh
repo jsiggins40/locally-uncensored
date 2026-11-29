@@ -5,7 +5,7 @@
 # with "model" at the end). The phone opens the Mac's page over Tailscale.
 #
 # Needs: an Apple-silicon or Intel Mac on macOS 12 or newer, the Tailscale app installed and
-# signed in, about 10 GB of free disk. 8 GB of memory is enough (the app uses about 1.2 GB).
+# signed in, about 10 GB of free disk while installing (it keeps a few GB). 8 GB of memory is enough (the app uses about 1.2 GB).
 # Run it in Terminal:
 #   bash <(curl -fsSL https://raw.githubusercontent.com/jsiggins40/locally-uncensored/rv6-mobile-editor/tools/rv6-mobile/mac-chat.sh)
 # Run it again any time to update the app or change the machine the model is on.
@@ -48,6 +48,7 @@ command -v uv >/dev/null || { echo "The installer tool (uv) did not install. Che
 echo "== Open WebUI, the chat page (a few GB the first time: 5-15 minutes)"
 uv tool install --python 3.11 --upgrade open-webui || { echo "Open WebUI did not install. Scroll up for the reason, then run this again."; exit 1; }
 APP="$HOME/.local/bin/open-webui"
+uv cache clean >/dev/null 2>&1 || true      # the downloaded packages aren't needed once installed: gives the disk space back
 [ -x "$APP" ] || { echo "Open WebUI did not install to $APP."; exit 1; }
 
 echo "== Start-up script"

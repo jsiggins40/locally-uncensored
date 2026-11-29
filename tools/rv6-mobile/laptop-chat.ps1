@@ -4,7 +4,7 @@
 # "model" at the end). The phone opens the laptop's page over Tailscale.
 #
 # Needs: Windows 10 or 11, Tailscale installed and signed in on this laptop, about 10 GB of
-# free disk. No graphics card needed. Run it in PowerShell (not as administrator):
+# free disk, 8 GB of memory (the app itself uses about 1.2 GB). No graphics card needed. Run it in PowerShell (not as administrator):
 #   irm https://raw.githubusercontent.com/jsiggins40/locally-uncensored/rv6-mobile-editor/tools/rv6-mobile/laptop-chat.ps1 | iex
 # Run it again any time to update the app or change the machine the model is on.
 # What it sets up:
@@ -66,6 +66,11 @@ $start = Join-Path $dir 'start-chat.ps1'
 `$env:WEB_SEARCH_RESULT_COUNT = '3'
 `$env:WEB_FETCH_MAX_CONTENT_LENGTH = '5000'
 `$env:DEFAULT_MODEL_METADATA = '{"capabilities":{"web_search":true},"defaultFeatureIds":["web_search"]}'
+# Light on memory (this laptop has 8 GB): the app doesn't load its own document-search model.
+# A file you attach goes to the model whole instead, and search results go straight to it.
+`$env:RAG_EMBEDDING_ENGINE = 'openai'
+`$env:BYPASS_EMBEDDING_AND_RETRIEVAL = 'True'
+`$env:BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL = 'True'
 # The answer is saved while it is written: leave the page and it is there on reload
 `$env:ENABLE_REALTIME_CHAT_SAVE = 'True'
 `$env:PYTHONIOENCODING = 'utf-8'

@@ -41,6 +41,16 @@ ok=1
 if mountpoint -q /ephemeral 2>/dev/null; then BIG=/ephemeral; else BIG="$HOME"; fi
 LLM="$BIG/llm"   # Qwen GGUF files live here (big disk when there is one)
 mkdir -p "$HOME/.local/bin"
+# Python with huggingface_hub, for the model downloads: ComfyUI's when the edit page is on this
+# VM, otherwise a small one of its own (a chat-only VM has no ComfyUI)
+PY="$HOME/ComfyUI/venv/bin/python"
+if [ ! -x "$PY" ]; then
+  PY="$HOME/.rv6m-venv/bin/python"
+  if ! "$PY" -c "import huggingface_hub" 2>/dev/null; then
+    sudo apt-get install -y -qq python3-venv >/dev/null
+    python3 -m venv "$HOME/.rv6m-venv" && "$HOME/.rv6m-venv/bin/pip" install -q huggingface_hub
+  fi
+fi
 
 # ---------------------------------------------------------------- Ollama
 if has 8b || has 70b; then
@@ -143,7 +153,7 @@ if has qwen || has glm; then
   if ! has glm; then
   echo "== Qwen 3.8 27B Uncensored ($(case $DEVICE in cpu) echo 'Q4, about 17 GB';; max) echo 'Q8, about 29 GB';; *) echo 'Q6, about 23 GB';; esac))"
   mkdir -p "$LLM"
-  "$HOME/ComfyUI/venv/bin/python" - "$LLM" "$DEVICE" <<'PY' || ok=0
+  "$PY" - "$LLM" "$DEVICE" <<'PY' || ok=0
 import os, sys
 from huggingface_hub import HfApi, hf_hub_download
 out, device = sys.argv[1], sys.argv[2]
@@ -190,7 +200,7 @@ PY
   vram_gb=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | awk '{s+=$1} END {printf "%d", s/1024}')
   echo "== $([ $GLMBIG = 1 ] && echo 'GLM-5.2 Uncensored 754B' || echo 'GLM-5.3-Flash Uncensored') (best quant for ${vram_gb} GB GPU + ${ram_gb} GB RAM)"
   mkdir -p "$LLM"
-  "$HOME/ComfyUI/venv/bin/python" - "$LLM" "$ram_gb" "${vram_gb:-0}" "$GLMBIG" <<'PY' || ok=0
+  "$PY" - "$LLM" "$ram_gb" "${vram_gb:-0}" "$GLMBIG" <<'PY' || ok=0
 import os, re, shutil, sys
 from huggingface_hub import HfApi, hf_hub_download
 out, ram, vram, big = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]), sys.argv[4] == "1"

@@ -15,11 +15,14 @@
 #   U=$U/locally-uncensored/rv6-mobile-editor
 #   U=$U/tools/rv6-mobile
 #   bash <(curl -fsSL $U/chat-runpod.sh)
+# With "model" at the end (bash <(curl ...) model) only the model is put here, named "gpu":
+# for a chat page that lives on a laptop that is always on (laptop-chat.ps1).
 # The pod's Tailscale name is "chat" (another one: VM_NAME=name in front of bash).
 # Log: /workspace/chat-runpod.log
 set -uo pipefail
 SRC="https://raw.githubusercontent.com/jsiggins40/locally-uncensored/rv6-mobile-editor/tools/rv6-mobile"
-NAME="${VM_NAME:-chat}"
+MODEL_ONLY=""; for a in "$@"; do [ "$a" = model ] && MODEL_ONLY=1; done
+NAME="${VM_NAME:-$([ -n "$MODEL_ONLY" ] && echo gpu || echo chat)}"
 W=/workspace
 [ -d "$W" ] || { echo "There is no /workspace here. Create the pod with a volume (50 GB or more) mounted at /workspace."; exit 1; }
 [ "$(id -u)" = 0 ] || { echo "Run this as root (a RunPod pod's normal login)."; exit 1; }
@@ -78,8 +81,8 @@ tailscale status >/dev/null 2>&1 || echo "   Tailscale is not connected; the cha
 
 done_=(); failed=()
 step() { echo; echo "################ $1 ################"; if "${@:2}"; then done_+=("$1"); else failed+=("$1"); fi; }
-step "Chat (Qwen 3.8 27B Uncensored on the graphics card)" env CHAT_DEVICE=gpu CHAT_MODELS=qwen bash -c "bash <(curl -fsSL $SRC/add-chat.sh)"
-step "Web search for the chat" bash -c "bash <(curl -fsSL $SRC/add-search.sh)"
+step "$([ -n "$MODEL_ONLY" ] && echo 'The model' || echo 'Chat') (Qwen 3.8 27B Uncensored on the graphics card)" env CHAT_DEVICE=gpu CHAT_MODELS=qwen CHAT_PAGE="$([ -n "$MODEL_ONLY" ] && echo off || echo on)" bash -c "bash <(curl -fsSL $SRC/add-chat.sh)"
+[ -n "$MODEL_ONLY" ] || step "Web search for the chat" bash -c "bash <(curl -fsSL $SRC/add-search.sh)"
 
 HOST=$(tailscale status --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))' 2>/dev/null || true)
 echo
@@ -87,7 +90,8 @@ echo "=============================================================="
 echo " INSTALLED: ${#done_[@]}"; for d in "${done_[@]}"; do echo "   ✓ $d"; done
 if [ ${#failed[@]} -gt 0 ]; then echo " FAILED (see /workspace/chat-runpod.log; run this again to retry):"; for f in "${failed[@]}"; do echo "   ✗ $f"; done; fi
 echo " On the phone or the laptop, with Tailscale connected:"
-echo "   Chat: https://${HOST:-<this-pod>.ts.net}:8443/"
+if [ -n "$MODEL_ONLY" ]; then echo "   The model, for the chat page on your laptop: https://${HOST:-<this-pod>.ts.net}:8445/v1"
+else echo "   Chat: https://${HOST:-<this-pod>.ts.net}:8443/"; fi
 echo " AFTER EVERY START OF THE POD, log in and run:   bash /workspace/chat-up.sh"
 echo " Stop the pod in RunPod when you are done: a running pod is billed by the hour,"
 echo " a stopped one only for its volume."

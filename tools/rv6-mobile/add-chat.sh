@@ -316,12 +316,25 @@ SH
   fi
 fi
 
+# ------------------------------------------------------------- chat guard
+# Keeps every request inside the model's context, so a long chat with web search doesn't
+# end in "request exceeds the available context size" (see chat-guard.py)
+SRC_RAW="https://raw.githubusercontent.com/jsiggins40/locally-uncensored/rv6-mobile-editor/tools/rv6-mobile"
+curl -fsSL "$SRC_RAW/chat-guard.py" -o "$HOME/.local/bin/chat-guard.py.new" && mv "$HOME/.local/bin/chat-guard.py.new" "$HOME/.local/bin/chat-guard.py" \
+  || { rm -f "$HOME/.local/bin/chat-guard.py.new"; echo "   (couldn't get the chat guard; the chat works without it, but long chats can overflow)"; }
+
 # ------------------------------------------------------------- Open WebUI
+# CHAT_PAGE=off: only the model on this machine, for a chat page that lives somewhere
+# else (laptop-chat.ps1 puts it on a Windows laptop that is always on)
+PAGE="${CHAT_PAGE:-on}"
+export PATH="$HOME/.local/bin:$PATH"
+if [ "$PAGE" != off ]; then
 echo "== Open WebUI (the chat page)"
 command -v uv >/dev/null || [ -x "$HOME/.local/bin/uv" ] || curl -LsSf https://astral.sh/uv/install.sh | sh
-export PATH="$HOME/.local/bin:$PATH"
 command -v open-webui >/dev/null || uv tool install --python 3.11 open-webui  # it wants Python 3.11
 mkdir -p "$HOME/open-webui-data"
+fi
+[ "$PAGE" = off ] && touch "$HOME/.rv6m-chat-page-off" || rm -f "$HOME/.rv6m-chat-page-off"
 # chat-start (re)starts everything; run it after a VM restart. The env vars
 # are authoritative (ENABLE_PERSISTENT_CONFIG=False), so re-runs can change them.
 cat > "$HOME/.local/bin/chat-start" <<'SH'
@@ -331,7 +344,16 @@ env=(DATA_DIR="$HOME/open-webui-data" WEBUI_AUTH=False ENABLE_PERSISTENT_CONFIG=
 if [ -x "$HOME/.local/bin/qwen-start" ]; then
   tmux kill-session -t qwenchat 2>/dev/null || true
   tmux new -d -s qwenchat "$HOME/.local/bin/qwen-start; echo; echo 'llama-server stopped'; sleep 600"
-  env+=(ENABLE_OPENAI_API=True OPENAI_API_BASE_URL=http://127.0.0.1:8081/v1 OPENAI_API_KEY=local)
+  api=http://127.0.0.1:8081
+  # The chat guard (port 8082) trims a request that would overflow the model's context
+  tmux kill-session -t qwenguard 2>/dev/null || true
+  if [ -f "$HOME/.local/bin/chat-guard.py" ]; then
+    tmux new -d -s qwenguard "python3 $HOME/.local/bin/chat-guard.py 8082 http://127.0.0.1:8081 2>&1 | tee $HOME/chat-guard.log"
+    api=http://127.0.0.1:8082
+  fi
+  env+=(ENABLE_OPENAI_API=True OPENAI_API_BASE_URL=$api/v1 OPENAI_API_KEY=local)
+  # The model for a chat page on another of your devices (tailnet only): https://<this machine>:8445/v1
+  sudo tailscale serve --bg --https=8445 "$api" >/dev/null 2>&1 || true
 else
   env+=(ENABLE_OPENAI_API=False)
 fi
@@ -347,24 +369,35 @@ if [ -x "$HOME/.local/bin/search-start" ]; then
   if grep -qE -- '-c (16384|24576|32768)( |$)' "$HOME/.local/bin/qwen-start" 2>/dev/null; then
     env=("${env[@]/WEB_SEARCH_RESULT_COUNT=5/WEB_SEARCH_RESULT_COUNT=3}"); env=("${env[@]/WEB_FETCH_MAX_CONTENT_LENGTH=10000/WEB_FETCH_MAX_CONTENT_LENGTH=5000}")
   fi
+  # Web search switched on in every new chat (the model decides when to use it); it can
+  # still be switched off per chat with the same button
+  env+=('DEFAULT_MODEL_METADATA={"capabilities":{"web_search":true},"defaultFeatureIds":["web_search"]}')
 fi
+# The answer is saved while it is being written, so after leaving the page (a phone that
+# locked, Safari in the background) a reload shows it; the app finishes it either way
+env+=(ENABLE_REALTIME_CHAT_SAVE=True)
 tmux kill-session -t chat 2>/dev/null || true
+if [ -f "$HOME/.rv6m-chat-page-off" ]; then exit 0; fi      # model only: the chat page is on another machine
 # Restarted by itself if it ever stops; its output is kept in ~/open-webui.log
 : > "$HOME/open-webui.log"
-tmux new -d -s chat "while true; do env ${env[*]} open-webui serve --host 127.0.0.1 --port 8080 2>&1 | tee -a \$HOME/open-webui.log; echo; echo 'Open WebUI stopped; restarting in 5 s (log: ~/open-webui.log)'; sleep 5; done"
+# The settings go in a file the app's window reads (values with quotes and braces don't survive a command line)
+printf 'export %q\n' "${env[@]}" > "$HOME/.open-webui.env"; chmod 600 "$HOME/.open-webui.env"
+tmux new -d -s chat "while true; do . \$HOME/.open-webui.env; open-webui serve --host 127.0.0.1 --port 8080 2>&1 | tee -a \$HOME/open-webui.log; echo; echo 'Open WebUI stopped; restarting in 5 s (log: ~/open-webui.log)'; sleep 5; done"
 # The phone's link to the chat page (Tailscale, tailnet only)
 sudo tailscale serve --bg --https=8443 http://127.0.0.1:8080 >/dev/null 2>&1 || true
 SH
 chmod +x "$HOME/.local/bin/chat-start"
 "$HOME/.local/bin/chat-start"
+if [ "$PAGE" != off ]; then
 echo "   starting (the first start takes a minute or two)..."
 for i in $(seq 1 180); do curl -sf -o /dev/null localhost:8080/health && break; sleep 2; done
 if ! curl -sf -o /dev/null localhost:8080/health; then
   echo "Open WebUI did not start. Last log lines:"; tmux capture-pane -pt chat | tail -20; exit 1
 fi
+sudo tailscale serve --bg --https=8443 http://127.0.0.1:8080 >/dev/null
+fi
 
 echo "== Phone access and test replies"
-sudo tailscale serve --bg --https=8443 http://127.0.0.1:8080 >/dev/null
 HOST=$(tailscale status --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))' 2>/dev/null || true)
 if has qwen || has glm; then
   echo "   loading the model (GLM takes several minutes)..."
@@ -384,8 +417,13 @@ if systemctl is-active --quiet ollama 2>/dev/null && ollama list | grep -q "llam
 fi
 echo
 echo "=============================================================="
+if [ "$PAGE" = off ]; then
+echo " MODEL READY (no chat page on this machine). Your chat page reaches it at:"
+echo "   https://${HOST:-<this-machine>.ts.net}:8445/v1"
+else
 echo " CHAT READY. On your phone (Tailscale app connected) open:"
 echo "   https://${HOST:-<your-vm>.ts.net}:8443/"
+fi
 if has glm; then echo " Model: $(. "$LLM/glm-chat.env" 2>/dev/null; echo "$ALIAS") (on GPUs under 200 GB image editing is stopped; edit-restart brings it back)."
 else echo " Model: qwen3.8-27b-uncensored (tap the paperclip to show it a photo)."; fi
 [ "$DEVICE" = cpu ] && echo " Running on the CPU: replies come at a few words a second."

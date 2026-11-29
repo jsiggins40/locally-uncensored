@@ -153,7 +153,14 @@ if has qwen || has glm; then
   if ! has glm; then
   echo "== Qwen 3.8 27B Uncensored ($(case $DEVICE in cpu) echo 'Q4, about 17 GB';; max) echo 'Q8, about 29 GB';; *) echo 'Q6, about 23 GB';; esac))"
   mkdir -p "$LLM"
-  "$PY" - "$LLM" "$DEVICE" <<'PY' || ok=0
+  # A card under 40 GB (an RTX 4090 or 3090: 24 GB) can't hold the 23 GB Q6 file plus a useful
+  # context: it gets the 17 GB Q4 file, like the CPU does
+  small_gpu=""
+  if [ "$DEVICE" = gpu ]; then
+    v=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | awk '{s+=$1} END {printf "%d", s/1024}')
+    [ "${v:-0}" -gt 0 ] && [ "${v:-0}" -lt 40 ] && small_gpu=1
+  fi
+  "$PY" - "$LLM" "$([ -n "$small_gpu" ] && echo cpu || echo "$DEVICE")" <<'PY' || ok=0
 import os, sys
 from huggingface_hub import HfApi, hf_hub_download
 out, device = sys.argv[1], sys.argv[2]
@@ -282,6 +289,12 @@ SH
     # 128K on a big GPU (an H200's 141 GB has room next to ComfyUI); 64K below that
     vram=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | awk '{s+=$1} END {printf "%d", s/1024}')
     run=exec; dev="-ngl 99 -c ${CHAT_CTX:-$([ "$DEVICE" = max ] || [ "${vram:-0}" -ge 120 ] && echo 131072 || echo 65536)}"; effort=medium
+    if [ -n "${small_gpu:-}" ]; then
+      # 24 GB: 17 GB of model leaves room for a 32K context when the chat's memory (the KV
+      # cache) is kept at 8 bits instead of 16, where this llama.cpp can do that
+      kvq=""; "$SERVER" --help 2>&1 | grep -q -- "--cache-type-k" && kvq=" --cache-type-k q8_0 --cache-type-v q8_0"
+      dev="-ngl 99 -c ${CHAT_CTX:-$([ -n "$kvq" ] && echo 32768 || echo 16384)}$kvq"
+    fi
   fi
   cat > "$HOME/.local/bin/qwen-start" <<SH
 #!/usr/bin/env bash
@@ -329,6 +342,11 @@ if [ -x "$HOME/.local/bin/search-start" ]; then
   # A page the model reads goes into its prompt whole unless capped: 10,000 characters
   # (about 2,500 tokens) a page keeps five results well inside the 64K context
   env+=(ENABLE_WEB_SEARCH=True WEB_SEARCH_ENGINE=searxng SEARXNG_QUERY_URL=http://127.0.0.1:8888/search WEB_SEARCH_RESULT_COUNT=5 WEB_FETCH_MAX_CONTENT_LENGTH=10000)
+  # A context under 64K (a 24 GB card: 32K; the CPU: 16K) can't take five pages of that size
+  # more than once or twice: three results, 5,000 characters a page
+  if grep -qE -- '-c (16384|24576|32768)( |$)' "$HOME/.local/bin/qwen-start" 2>/dev/null; then
+    env=("${env[@]/WEB_SEARCH_RESULT_COUNT=5/WEB_SEARCH_RESULT_COUNT=3}"); env=("${env[@]/WEB_FETCH_MAX_CONTENT_LENGTH=10000/WEB_FETCH_MAX_CONTENT_LENGTH=5000}")
+  fi
 fi
 tmux kill-session -t chat 2>/dev/null || true
 # Restarted by itself if it ever stops; its output is kept in ~/open-webui.log

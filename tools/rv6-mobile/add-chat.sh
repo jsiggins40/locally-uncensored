@@ -25,6 +25,11 @@
 # "low". On the GPU, sharing it with image editing:  CHAT_DEVICE=gpu bash <(curl ...)
 # Everything for Qwen (stops image editing; edit-restart brings it back),
 # best quality Q8_0, 128K context:  CHAT_DEVICE=max bash <(curl ...)
+# A login on the chat page (one admin account, nobody else can sign up):
+#   CHAT_LOGIN=on bash <(curl ...)    off again: CHAT_LOGIN=off. Left out, a re-run
+#   keeps what this machine had. Turn it on before the page is first opened: once
+#   the page ran without a login it holds a default admin, and a login then
+#   leaves no way to create yours.
 set -euo pipefail
 # The chat page runs in a tmux session called "chat" (chat-start replaces it):
 # if this installer itself was started in one with that name, rename ours first
@@ -338,12 +343,20 @@ command -v open-webui >/dev/null || uv tool install --python 3.11 open-webui  # 
 mkdir -p "$HOME/open-webui-data"
 fi
 [ "$PAGE" = off ] && touch "$HOME/.rv6m-chat-page-off" || rm -f "$HOME/.rv6m-chat-page-off"
+case "${CHAT_LOGIN:-}" in
+  on)  touch "$HOME/.rv6m-chat-login" ;;
+  off) rm -f "$HOME/.rv6m-chat-login" ;;
+esac
 # chat-start (re)starts everything; run it after a VM restart. The env vars
 # are authoritative (ENABLE_PERSISTENT_CONFIG=False), so re-runs can change them.
 cat > "$HOME/.local/bin/chat-start" <<'SH'
 #!/usr/bin/env bash
 export PATH="$HOME/.local/bin:$PATH"
-env=(DATA_DIR="$HOME/open-webui-data" WEBUI_AUTH=False ENABLE_PERSISTENT_CONFIG=False)
+env=(DATA_DIR="$HOME/open-webui-data" ENABLE_PERSISTENT_CONFIG=False)
+# CHAT_LOGIN=on (add-chat.sh): a login on the page; the first account made is the
+# admin and the only one (sign-ups stay closed; Open WebUI lets the first one through)
+if [ -f "$HOME/.rv6m-chat-login" ]; then env+=(WEBUI_AUTH=True ENABLE_SIGNUP=False DEFAULT_USER_ROLE=pending)
+else env+=(WEBUI_AUTH=False); fi
 if [ -x "$HOME/.local/bin/qwen-start" ]; then
   tmux kill-session -t qwenchat 2>/dev/null || true
   tmux new -d -s qwenchat "$HOME/.local/bin/qwen-start; echo; echo 'llama-server stopped'; sleep 600"
@@ -427,6 +440,7 @@ echo "   https://${HOST:-<this-machine>.ts.net}:8445/v1"
 else
 echo " CHAT READY. On your phone (Tailscale app connected) open:"
 echo "   https://${HOST:-<your-vm>.ts.net}:8443/"
+[ -f "$HOME/.rv6m-chat-login" ] && echo " LOGIN ON: the first account you create there is the admin and the only one."
 fi
 if has glm; then echo " Model: $(. "$LLM/glm-chat.env" 2>/dev/null; echo "$ALIAS") (on GPUs under 200 GB image editing is stopped; edit-restart brings it back)."
 else echo " Model: qwen3.8-27b-uncensored (tap the paperclip to show it a photo)."; fi

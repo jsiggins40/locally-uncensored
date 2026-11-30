@@ -81,7 +81,7 @@ tailscale status >/dev/null 2>&1 || echo "   Tailscale is not connected; the cha
 
 done_=(); failed=()
 step() { echo; echo "################ $1 ################"; if "${@:2}"; then done_+=("$1"); else failed+=("$1"); fi; }
-step "$([ -n "$MODEL_ONLY" ] && echo 'The model' || echo 'Chat') (Qwen 3.8 27B Uncensored on the graphics card)" env CHAT_DEVICE=gpu CHAT_MODELS=qwen CHAT_PAGE="$([ -n "$MODEL_ONLY" ] && echo off || echo on)" bash -c "bash <(curl -fsSL $SRC/add-chat.sh)"
+step "$([ -n "$MODEL_ONLY" ] && echo 'The model' || echo 'Chat') (Qwen 3.8 27B Uncensored on the graphics card)" env CHAT_PORT=8091 CHAT_DEVICE=gpu CHAT_MODELS=qwen CHAT_PAGE="$([ -n "$MODEL_ONLY" ] && echo off || echo on)" bash -c "bash <(curl -fsSL $SRC/add-chat.sh)"
 [ -n "$MODEL_ONLY" ] || step "Web search for the chat" bash -c "bash <(curl -fsSL $SRC/add-search.sh)"
 
 HOST=$(tailscale status --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))' 2>/dev/null || true)

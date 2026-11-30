@@ -26,10 +26,15 @@ CONF="$HOME/.config/searxng/settings.yml"
 echo "== SearXNG (latest version)"
 mkdir -p "$D"
 if [ -d "$D/src/.git" ]; then
+  git -C "$D/src" sparse-checkout set --no-cone '/*' '!/utils/templates/'   # see below
   git -C "$D/src" fetch -q --depth 1 origin HEAD && git -C "$D/src" reset -q --hard FETCH_HEAD
 else
   rm -rf "$D/src"
-  git clone -q --depth 1 https://github.com/searxng/searxng "$D/src"
+  # utils/templates has file names with ":" (searxng.conf:socket), which some disks
+  # refuse (a RunPod volume: "Invalid argument"); SearXNG doesn't need them to run
+  git clone -q --depth 1 --no-checkout https://github.com/searxng/searxng "$D/src"
+  git -C "$D/src" sparse-checkout set --no-cone '/*' '!/utils/templates/'
+  git -C "$D/src" checkout -q
 fi
 echo "   version $(git -C "$D/src" log -1 --format='%h from %cs')"
 [ -x "$D/venv/bin/python" ] || uv venv -q --python 3.12 "$D/venv"

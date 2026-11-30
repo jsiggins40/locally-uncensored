@@ -32,6 +32,9 @@ if [ -n "${TMUX:-}" ] && [ "$(tmux display-message -p '#S' 2>/dev/null)" = chat 
   tmux rename-session chat-install 2>/dev/null || true
 fi
 WANT="${CHAT_MODELS:-qwen}"
+# The model server's local port. 8081 unless CHAT_PORT says otherwise: a RunPod
+# PyTorch template already has nginx on 8081 (chat-runpod.sh passes 8091).
+PORT="${CHAT_PORT:-8081}"
 DEVICE="${CHAT_DEVICE:-cpu}"
 GLMBIG=0
 if [[ " $WANT " == *" glmmax "* ]]; then WANT="$WANT glm"; GLMBIG=1; fi
@@ -278,7 +281,7 @@ PY
 #!/usr/bin/env bash
 . "$LLM/glm-chat.env"
 place=(); [ "\$MODE" = split ] && place=(-ot "exps=CPU")
-exec "$SERVER" -m "\$MODEL" --jinja $nocache -ngl 99 "\${place[@]}" -t $(nproc) -c 65536 --host 127.0.0.1 --port 8081 \\
+exec "$SERVER" -m "\$MODEL" --jinja $nocache -ngl 99 "\${place[@]}" -t $(nproc) -c 65536 --host 127.0.0.1 --port $PORT \\
   --alias "\$ALIAS"
 SH
     chmod +x "$HOME/.local/bin/qwen-start"
@@ -303,7 +306,7 @@ SH
 # that); at most 2048 (~1400 px square): a full-size phone photo otherwise takes
 # 10K+ tokens and a few of them filled the whole 64K context
 mm=(); [ -n "\$MMPROJ" ] && mm=(--mmproj "\$MMPROJ" --image-min-tokens 1024 --image-max-tokens 2048)
-$run "$SERVER" -m "\$MODEL" "\${mm[@]}" --jinja $nocache $dev --host 127.0.0.1 --port 8081 \\
+$run "$SERVER" -m "\$MODEL" "\${mm[@]}" --jinja $nocache $dev --host 127.0.0.1 --port $PORT \\
   --alias qwen3.8-27b-uncensored --chat-template-kwargs '{"reasoning_effort":"$effort"}'
 SH
   chmod +x "$HOME/.local/bin/qwen-start"
@@ -344,11 +347,12 @@ env=(DATA_DIR="$HOME/open-webui-data" WEBUI_AUTH=False ENABLE_PERSISTENT_CONFIG=
 if [ -x "$HOME/.local/bin/qwen-start" ]; then
   tmux kill-session -t qwenchat 2>/dev/null || true
   tmux new -d -s qwenchat "$HOME/.local/bin/qwen-start; echo; echo 'llama-server stopped'; sleep 600"
-  api=http://127.0.0.1:8081
+  port=$(grep -o -- '--port [0-9]*' "$HOME/.local/bin/qwen-start" | awk '{print $2}'); port=${port:-8081}
+  api=http://127.0.0.1:$port
   # The chat guard (port 8082) trims a request that would overflow the model's context
   tmux kill-session -t qwenguard 2>/dev/null || true
   if [ -f "$HOME/.local/bin/chat-guard.py" ]; then
-    tmux new -d -s qwenguard "python3 $HOME/.local/bin/chat-guard.py 8082 http://127.0.0.1:8081 2>&1 | tee $HOME/chat-guard.log"
+    tmux new -d -s qwenguard "python3 $HOME/.local/bin/chat-guard.py 8082 http://127.0.0.1:$port 2>&1 | tee $HOME/chat-guard.log"
     api=http://127.0.0.1:8082
   fi
   env+=(ENABLE_OPENAI_API=True OPENAI_API_BASE_URL=$api/v1 OPENAI_API_KEY=local)
@@ -401,14 +405,14 @@ echo "== Phone access and test replies"
 HOST=$(tailscale status --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))' 2>/dev/null || true)
 if has qwen || has glm; then
   echo "   loading the model (GLM takes several minutes)..."
-  for i in $(seq 1 400); do curl -sf -o /dev/null localhost:8081/health && break; sleep 3; done
+  for i in $(seq 1 400); do curl -sf -o /dev/null localhost:$PORT/health && break; sleep 3; done
   echo -n "CHAT TEST ($(has glm && (. "$LLM/glm-chat.env" 2>/dev/null; echo "$LABEL") || echo Qwen 3.8)): "
-  curl -s -m 900 localhost:8081/v1/chat/completions -H 'Content-Type: application/json' \
+  curl -s -m 900 localhost:$PORT/v1/chat/completions -H 'Content-Type: application/json' \
     -d '{"messages":[{"role":"user","content":"Reply with just the word ready."}],"max_tokens":20,"chat_template_kwargs":{"enable_thinking":false}}' \
     | python3 -c 'import json,sys
 try: print(json.load(sys.stdin)["choices"][0]["message"]["content"].strip()[:60])
 except Exception as e: print("no reply:", e)' || true
-  curl -sf -o /dev/null localhost:8081/health || { echo "llama-server is not up. Last lines:"; tmux capture-pane -pt qwenchat | tail -15; }
+  curl -sf -o /dev/null localhost:$PORT/health || { echo "llama-server is not up. Last lines:"; tmux capture-pane -pt qwenchat | tail -15; }
 fi
 if systemctl is-active --quiet ollama 2>/dev/null && ollama list | grep -q "llama3.1-8b-abliterated"; then
   echo -n "CHAT TEST (Llama 8B): "

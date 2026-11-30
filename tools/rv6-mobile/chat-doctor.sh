@@ -7,7 +7,8 @@ LOG="$HOME/open-webui.log"
 ok()  { echo "  OK    $*"; }
 bad() { echo "  PROBLEM  $*"; }
 say() { echo; echo "== $*"; }
-model_state() { curl -s -m 5 localhost:8081/health 2>/dev/null | grep -q '"ok"' && echo ok || { curl -s -m 5 localhost:8081/health 2>/dev/null | grep -q Loading && echo loading || echo down; }; }
+PORT=$(grep -o -- '--port [0-9]*' "$HOME/.local/bin/qwen-start" 2>/dev/null | awk '{print $2}'); PORT=${PORT:-8081}
+model_state() { curl -s -m 5 localhost:$PORT/health 2>/dev/null | grep -q '"ok"' && echo ok || { curl -s -m 5 localhost:$PORT/health 2>/dev/null | grep -q Loading && echo loading || echo down; }; }
 page_up() { curl -sf -m 5 -o /dev/null localhost:8080/health; }
 
 say "VM"
@@ -26,7 +27,7 @@ case "$(model_state)" in
   loading) bad "model still loading after 4 minutes" ;;
   *) bad "model server is down; last error lines:"; tmux capture-pane -pt qwenchat 2>/dev/null | grep -iE "error|cuda|fail|abort|assert|stopped" | tail -5 | sed 's/^/        /' ;;
 esac
-r=$(curl -s -m 180 localhost:8081/v1/chat/completions -H 'Content-Type: application/json' \
+r=$(curl -s -m 180 localhost:$PORT/v1/chat/completions -H 'Content-Type: application/json' \
     -d '{"messages":[{"role":"user","content":"Reply with just the word ready."}],"max_tokens":200,"chat_template_kwargs":{"enable_thinking":false}}' \
     | python3 -c 'import json,sys
 try:

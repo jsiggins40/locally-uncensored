@@ -17,6 +17,9 @@
 #   bash <(curl -fsSL $U/chat-runpod.sh)
 # With "model" at the end (bash <(curl ...) model) only the model is put here, named "gpu":
 # for a chat page that lives on a laptop that is always on (laptop-chat.ps1).
+# GLM-5.3-Flash instead of Qwen (320B; needs about 190 GB of GPU memory, e.g. 4x A40 or
+#   2x RTX PRO 6000, and a volume of 250 GB):  CHAT_MODELS=glm bash <(curl ...)
+#   It picks the best quality that fits the cards (Q3 on 192 GB, Q4 on 288 GB).
 # The pod's Tailscale name is "chat" (another one: VM_NAME=name in front of bash).
 # The chat page has a login (CHAT_LOGIN=on): a pod is a rented machine, and the
 #   first account made on the page is its only one. Without: CHAT_LOGIN=off bash ...
@@ -83,7 +86,13 @@ tailscale status >/dev/null 2>&1 || echo "   Tailscale is not connected; the cha
 
 done_=(); failed=()
 step() { echo; echo "################ $1 ################"; if "${@:2}"; then done_+=("$1"); else failed+=("$1"); fi; }
-step "$([ -n "$MODEL_ONLY" ] && echo 'The model' || echo 'Chat') (Qwen 3.8 27B Uncensored on the graphics card)" env CHAT_PORT=8091 CHAT_LOGIN="${CHAT_LOGIN:-on}" CHAT_DEVICE=gpu CHAT_MODELS=qwen CHAT_PAGE="$([ -n "$MODEL_ONLY" ] && echo off || echo on)" bash -c "bash <(curl -fsSL $SRC/add-chat.sh)"
+MODELS="${CHAT_MODELS:-qwen}"
+case " $MODELS " in
+  *" glmmax "*) label="GLM-5.2 Uncensored 754B" ;;
+  *" glm "*)    label="GLM-5.3-Flash Uncensored, across all the graphics cards" ;;
+  *)            label="Qwen 3.8 27B Uncensored on the graphics card" ;;
+esac
+step "$([ -n "$MODEL_ONLY" ] && echo 'The model' || echo 'Chat') ($label)" env CHAT_PORT=8091 CHAT_LOGIN="${CHAT_LOGIN:-on}" CHAT_DEVICE=gpu CHAT_MODELS="$MODELS" CHAT_PAGE="$([ -n "$MODEL_ONLY" ] && echo off || echo on)" bash -c "bash <(curl -fsSL $SRC/add-chat.sh)"
 [ -n "$MODEL_ONLY" ] || step "Web search for the chat" bash -c "bash <(curl -fsSL $SRC/add-search.sh)"
 
 HOST=$(tailscale status --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))' 2>/dev/null || true)

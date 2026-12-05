@@ -15,6 +15,8 @@
 #   tmux new -s setup "bash <(curl -fsSL $U/chat-vm.sh); bash"
 # With "model" after chat-vm.sh) only the model is put here, named "gpu": for a chat page
 # that lives on a laptop that is always on (laptop-chat.ps1).
+# GLM-5.3-Flash instead of Qwen: CHAT_MODELS=glm in front of bash (big GPU, 250 GB disk).
+# A login on the chat page: CHAT_LOGIN=on in front of bash.
 # The VM's Tailscale name is "chat" (another one: VM_NAME=name in front of bash).
 # Log: ~/chat-vm.log
 SRC="https://raw.githubusercontent.com/jsiggins40/locally-uncensored/rv6-mobile-editor/tools/rv6-mobile"
@@ -30,6 +32,9 @@ echo "== This VM: $(nproc) processor cores, ${ram} GB of RAM, GPU memory: ${vram
 if [ "${vram:-0}" -ge 20 ]; then device=gpu; models=qwen; echo "   The model will run on the GPU (fast)."
 elif [ "$ram" -ge 23 ]; then device=cpu; models=qwen; echo "   No GPU: the model will run on the processor. Expect a few words a second."
 else device=cpu; models=8b; echo "   Under 24 GB of RAM: too little for Qwen 27B. Installing the small Llama 3.1 8B instead (quick, but less capable)."; fi
+# CHAT_MODELS=glm in front of bash: GLM-5.3-Flash instead of Qwen (320B; best on a GPU with
+# about 190 GB or more, e.g. one B300 or two H200s; disk 250 GB or more)
+if [ -n "${CHAT_MODELS:-}" ]; then models="$CHAT_MODELS"; echo "   Model choice from CHAT_MODELS: $models"; fi
 [ "${free:-0}" -ge 40 ] || echo "   WARNING: under 40 GB of free disk; the model may not fit."
 
 echo

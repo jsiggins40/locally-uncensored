@@ -20,6 +20,9 @@
 #         machines like B300s. Fully on the GPUs when they hold it (fast),
 #         otherwise core on GPU + experts in RAM.  CHAT_MODELS=glmmax bash <(curl ...)
 # Pick models:  CHAT_MODELS="qwen 8b 70b" bash <(curl ...)
+# GLM with Qwen beside it on the same GPU(s), for pictures (GLM reads text only):
+#   CHAT_MODELS=glm+qwen bash <(curl ...)   Both are in the chat page's model menu.
+#   GLM loads first; Qwen (Q6, 64K context, about 28 GB) then takes what is left.
 # Qwen on the CPU (default) keeps the whole GPU for images/video; slower
 # replies (a few words a second), so it uses the smaller Q4 file and thinks
 # "low". On the GPU, sharing it with image editing:  CHAT_DEVICE=gpu bash <(curl ...)
@@ -37,6 +40,7 @@ if [ -n "${TMUX:-}" ] && [ "$(tmux display-message -p '#S' 2>/dev/null)" = chat 
   tmux rename-session chat-install 2>/dev/null || true
 fi
 WANT="${CHAT_MODELS:-qwen}"
+WANT="${WANT//[+,]/ }"   # glm+qwen or glm,qwen: no quotes to type on a phone keyboard
 # The model server's local port. 8081 unless CHAT_PORT says otherwise: a RunPod
 # PyTorch template already has nginx on 8081 (chat-runpod.sh passes 8091).
 PORT="${CHAT_PORT:-8081}"
@@ -45,6 +49,9 @@ GLMBIG=0
 if [[ " $WANT " == *" glmmax "* ]]; then WANT="$WANT glm"; GLMBIG=1; fi
 if [[ " $WANT " == *" glm "* ]]; then DEVICE=max; fi  # GLM needs the GPU plus all RAM
 has() { [[ " $WANT " == *" $1 "* ]]; }
+# GLM and Qwen together: GLM is the main model, Qwen runs beside it as a second one
+BOTH=0; if has glm && has qwen; then BOTH=1; fi
+PORT2="${CHAT_PORT2:-$((PORT + 3))}"   # the second model's local port (8084; its guard is 8083)
 ok=1
 if mountpoint -q /ephemeral 2>/dev/null; then BIG=/ephemeral; else BIG="$HOME"; fi
 LLM="$BIG/llm"   # Qwen GGUF files live here (big disk when there is one)
@@ -158,17 +165,19 @@ if has qwen || has glm; then
   # by default; in a long chat that alone fills the 64K context. Old thinking off.
   "$SERVER" --help 2>&1 | grep -q -- "--no-reasoning-preserve" && nocache="$nocache --no-reasoning-preserve"
 
-  if ! has glm; then
-  echo "== Qwen 3.8 27B Uncensored ($(case $DEVICE in cpu) echo 'Q4, about 17 GB';; max) echo 'Q8, about 29 GB';; *) echo 'Q6, about 23 GB';; esac))"
+  # Beside GLM, Qwen is the second model: the 23 GB Q6 file (not the "max" Q8); GLM keeps the rest
+  QDEV="$DEVICE"; [ "$BOTH" = 1 ] && QDEV=gpu
+  if ! has glm || [ "$BOTH" = 1 ]; then
+  echo "== Qwen 3.8 27B Uncensored ($(case $QDEV in cpu) echo 'Q4, about 17 GB';; max) echo 'Q8, about 29 GB';; *) echo 'Q6, about 23 GB';; esac))"
   mkdir -p "$LLM"
   # A card under 40 GB (an RTX 4090 or 3090: 24 GB) can't hold the 23 GB Q6 file plus a useful
   # context: it gets the 17 GB Q4 file, like the CPU does
   small_gpu=""
-  if [ "$DEVICE" = gpu ]; then
+  if [ "$QDEV" = gpu ] && [ "$BOTH" != 1 ]; then
     v=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | awk '{s+=$1} END {printf "%d", s/1024}')
     [ "${v:-0}" -gt 0 ] && [ "${v:-0}" -lt 40 ] && small_gpu=1
   fi
-  "$PY" - "$LLM" "$([ -n "$small_gpu" ] && echo cpu || echo "$DEVICE")" <<'PY' || ok=0
+  "$PY" - "$LLM" "$([ -n "$small_gpu" ] && echo cpu || echo "$QDEV")" <<'PY' || ok=0
 import os, sys
 from huggingface_hub import HfApi, hf_hub_download
 out, device = sys.argv[1], sys.argv[2]
@@ -208,7 +217,8 @@ for repo, label in sources:
 else:
     sys.exit("   COULD NOT GET Qwen 3.8 from any source")
 PY
-  else
+  fi
+  if has glm; then
   # GLM-5.3-Flash: pick the best quant that fits. Its experts (most of the
   # file) live in system RAM, so the file must fit in RAM with room to spare.
   ram_gb=$(awk '/MemTotal/ {printf "%d", $2/1048576}' /proc/meminfo)
@@ -278,6 +288,7 @@ PY
   # smaller ones (photos in a chat use thousands of tokens each; 32K, then 64K
   # ran out). CPU: the GPU is hidden from it entirely, all
   # cores, thinking "low", 16K context. Override with CHAT_CTX=<tokens>.
+  rm -f "$HOME/.local/bin/qwen2-start"   # the second model: written again below when asked for
   if has glm; then
     # MODE=gpu: everything on the GPU(s), spread across them by llama.cpp.
     # MODE=split: core layers on the GPU, routed experts in system RAM.
@@ -290,6 +301,26 @@ exec "$SERVER" -m "\$MODEL" --jinja $nocache -ngl 99 "\${place[@]}" -t $(nproc) 
   --alias "\$ALIAS"
 SH
     chmod +x "$HOME/.local/bin/qwen-start"
+    if [ "$BOTH" = 1 ] && [ -f "$LLM/qwen-chat.env" ]; then
+      # Qwen as the second model, beside GLM on the same GPU(s): for pictures (GLM reads
+      # text only). It waits until GLM has loaded, then takes what GPU memory is left:
+      # about 28 GB with its 64K context, about 25 GB with 16K. chat-start runs it.
+      cat > "$HOME/.local/bin/qwen2-start" <<SH
+#!/usr/bin/env bash
+. "$LLM/qwen-chat.env"
+echo "Waiting for the main model to load first..."
+for _ in \$(seq 720); do curl -sf -o /dev/null localhost:$PORT/health && break; sleep 5; done
+curl -sf -o /dev/null localhost:$PORT/health || { echo "The main model did not come up: Qwen not started."; exit 1; }
+free=\$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | awk '{s+=\$1} END {printf "%d", s}')
+if [ "\$free" -ge 30000 ]; then ctx=65536
+elif [ "\$free" -ge 26500 ]; then ctx=16384; echo "Only \$free MiB of GPU memory left: Qwen gets a 16K context."
+else echo "Only \$free MiB of GPU memory left beside the main model: too little for Qwen (26,500 MiB). Not started."; exit 1; fi
+mm=(); [ -n "\$MMPROJ" ] && mm=(--mmproj "\$MMPROJ" --image-min-tokens 1024 --image-max-tokens 2048)
+exec "$SERVER" -m "\$MODEL" "\${mm[@]}" --jinja $nocache -ngl 99 -c \$ctx --host 127.0.0.1 --port $PORT2 \\
+  --alias qwen3.8-27b-uncensored --chat-template-kwargs '{"reasoning_effort":"medium"}'
+SH
+      chmod +x "$HOME/.local/bin/qwen2-start"
+    fi
   else
   if [ "$DEVICE" = cpu ]; then
     run='CUDA_VISIBLE_DEVICES= exec'; dev="-ngl 0 -t $(nproc) -c ${CHAT_CTX:-16384}"; effort=low
@@ -368,7 +399,21 @@ if [ -x "$HOME/.local/bin/qwen-start" ]; then
     tmux new -d -s qwenguard "python3 $HOME/.local/bin/chat-guard.py 8082 http://127.0.0.1:$port 2>&1 | tee $HOME/chat-guard.log"
     api=http://127.0.0.1:8082
   fi
-  env+=(ENABLE_OPENAI_API=True OPENAI_API_BASE_URL=$api/v1 OPENAI_API_KEY=local)
+  # A second model beside the main one (CHAT_MODELS=glm+qwen): Qwen 3.8 for pictures, on its
+  # own port, with a guard of its own (8083). It starts once the main model has loaded.
+  tmux kill-session -t guard2 2>/dev/null || true; tmux kill-session -t qwen2 2>/dev/null || true
+  if [ -x "$HOME/.local/bin/qwen2-start" ]; then
+    tmux new -d -s qwen2 "$HOME/.local/bin/qwen2-start; echo; echo 'second llama-server stopped'; sleep 600"
+    port2=$(grep -o -- '--port [0-9]*' "$HOME/.local/bin/qwen2-start" | awk '{print $2}')
+    api2=http://127.0.0.1:$port2
+    if [ -f "$HOME/.local/bin/chat-guard.py" ]; then
+      tmux new -d -s guard2 "python3 $HOME/.local/bin/chat-guard.py 8083 http://127.0.0.1:$port2 2>&1 | tee $HOME/chat-guard2.log"
+      api2=http://127.0.0.1:8083
+    fi
+    env+=(ENABLE_OPENAI_API=True "OPENAI_API_BASE_URLS=$api/v1;$api2/v1" "OPENAI_API_KEYS=local;local")
+  else
+    env+=(ENABLE_OPENAI_API=True OPENAI_API_BASE_URL=$api/v1 OPENAI_API_KEY=local)
+  fi
   # The model for a chat page on another of your devices (tailnet only): https://<this machine>:8445/v1
   sudo tailscale serve --bg --https=8445 "$api" >/dev/null 2>&1 || true
 else
@@ -426,6 +471,17 @@ if has qwen || has glm; then
 try: print(json.load(sys.stdin)["choices"][0]["message"]["content"].strip()[:60])
 except Exception as e: print("no reply:", e)' || true
   curl -sf -o /dev/null localhost:$PORT/health || { echo "llama-server is not up. Last lines:"; tmux capture-pane -pt qwenchat | tail -15; }
+  if [ -x "$HOME/.local/bin/qwen2-start" ]; then
+    echo "   loading Qwen beside it (a minute or two)..."
+    for i in $(seq 1 100); do curl -sf -o /dev/null localhost:$PORT2/health && break; tmux has-session -t qwen2 2>/dev/null || break; sleep 3; done
+    echo -n "CHAT TEST (Qwen 3.8, the second model): "
+    curl -s -m 300 localhost:$PORT2/v1/chat/completions -H 'Content-Type: application/json' \
+      -d '{"messages":[{"role":"user","content":"Reply with just the word ready."}],"max_tokens":20,"chat_template_kwargs":{"enable_thinking":false}}' \
+      | python3 -c 'import json,sys
+try: print(json.load(sys.stdin)["choices"][0]["message"]["content"].strip()[:60])
+except Exception as e: print("no reply:", e)' || true
+    curl -sf -o /dev/null localhost:$PORT2/health || { echo "Qwen is not up. Last lines:"; tmux capture-pane -pt qwen2 | tail -8; }
+  fi
 fi
 if systemctl is-active --quiet ollama 2>/dev/null && ollama list | grep -q "llama3.1-8b-abliterated"; then
   echo -n "CHAT TEST (Llama 8B): "
@@ -444,6 +500,7 @@ echo "   https://${HOST:-<your-vm>.ts.net}:8443/"
 fi
 if has glm; then echo " Model: $(. "$LLM/glm-chat.env" 2>/dev/null; echo "$ALIAS") (on GPUs under 200 GB image editing is stopped; edit-restart brings it back)."
 else echo " Model: qwen3.8-27b-uncensored (tap the paperclip to show it a photo)."; fi
+[ -x "$HOME/.local/bin/qwen2-start" ] && echo " Second model: qwen3.8-27b-uncensored. Pick it in the model menu at the top of a chat for photos (GLM reads text only)."
 [ "$DEVICE" = cpu ] && echo " Running on the CPU: replies come at a few words a second."
 echo " After a VM restart, run: chat-start"
 echo "=============================================================="

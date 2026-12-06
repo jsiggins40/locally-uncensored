@@ -34,6 +34,12 @@ try:
     d=json.load(sys.stdin); print("ANSWERED" if d["choices"][0]["message"].get("content") or d["choices"][0]["message"].get("reasoning_content") else "EMPTY")
 except Exception as e: print("FAILED", type(e).__name__)' 2>/dev/null)
 [ "$r" = ANSWERED ] && ok "model answers a test message" || bad "model test message: ${r:-no reply}"
+# The second model (CHAT_MODELS=glm+qwen): Qwen beside GLM, for pictures. It loads after the main one.
+if [ -x "$HOME/.local/bin/qwen2-start" ]; then
+  P2=$(grep -o -- '--port [0-9]*' "$HOME/.local/bin/qwen2-start" | awk '{print $2}')
+  if curl -s -m 5 "localhost:$P2/health" 2>/dev/null | grep -q '"ok"'; then ok "second model (Qwen, for pictures) loaded"
+  else bad "second model (Qwen) is not up; its last lines:"; tmux capture-pane -pt qwen2 2>/dev/null | grep -v '^$' | tail -4 | sed 's/^/        /'; fi
+fi
 [ -f "$LOG" ] && echo "  chat page restarts since its last start: $(grep -c 'Open WebUI stopped' "$LOG")"
 
 say "Phone link (Tailscale)"

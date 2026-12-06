@@ -20,6 +20,8 @@
 # GLM-5.3-Flash instead of Qwen (320B; needs about 190 GB of GPU memory, e.g. 4x A40 or
 #   2x RTX PRO 6000, and a volume of 250 GB):  CHAT_MODELS=glm bash <(curl ...)
 #   It picks the best quality that fits the cards (Q3 on 192 GB, Q4 on 288 GB).
+#   GLM reads text only. With Qwen beside it for pictures, when the cards have about
+#   28 GB left over (both are in the chat's model menu):  CHAT_MODELS=glm+qwen bash <(curl ...)
 # The pod's Tailscale name is "chat" (another one: VM_NAME=name in front of bash).
 # The chat page has a login (CHAT_LOGIN=on): a pod is a rented machine, and the
 #   first account made on the page is its only one. Without: CHAT_LOGIN=off bash ...
@@ -86,10 +88,11 @@ tailscale status >/dev/null 2>&1 || echo "   Tailscale is not connected; the cha
 
 done_=(); failed=()
 step() { echo; echo "################ $1 ################"; if "${@:2}"; then done_+=("$1"); else failed+=("$1"); fi; }
-MODELS="${CHAT_MODELS:-qwen}"
+MODELS="${CHAT_MODELS:-qwen}"; MODELS="${MODELS//[+,]/ }"
 case " $MODELS " in
   *" glmmax "*) label="GLM-5.2 Uncensored 754B" ;;
-  *" glm "*)    label="GLM-5.3-Flash Uncensored, across all the graphics cards" ;;
+  *" glm "*)    label="GLM-5.3-Flash Uncensored, across all the graphics cards"
+                case " $MODELS " in *" qwen "*) label="$label, with Qwen 3.8 beside it for pictures" ;; esac ;;
   *)            label="Qwen 3.8 27B Uncensored on the graphics card" ;;
 esac
 step "$([ -n "$MODEL_ONLY" ] && echo 'The model' || echo 'Chat') ($label)" env CHAT_PORT=8091 CHAT_LOGIN="${CHAT_LOGIN:-on}" CHAT_DEVICE=gpu CHAT_MODELS="$MODELS" CHAT_PAGE="$([ -n "$MODEL_ONLY" ] && echo off || echo on)" bash -c "bash <(curl -fsSL $SRC/add-chat.sh)"

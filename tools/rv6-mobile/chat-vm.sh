@@ -16,6 +16,7 @@
 # With "model" after chat-vm.sh) only the model is put here, named "gpu": for a chat page
 # that lives on a laptop that is always on (laptop-chat.ps1).
 # GLM-5.3-Flash instead of Qwen: CHAT_MODELS=glm in front of bash (big GPU, 250 GB disk).
+# GLM reads text only; with Qwen beside it for pictures (both in the model menu): CHAT_MODELS=glm+qwen.
 # A login on the chat page: CHAT_LOGIN=on in front of bash.
 # The VM's Tailscale name is "chat" (another one: VM_NAME=name in front of bash).
 # Log: ~/chat-vm.log

@@ -242,8 +242,12 @@ if big:   # the full 754B flagship; the full GLM-5.3 has no uncensored build yet
                ("huihui-ai/Huihui-GLM-5.2-abliterated-GGUF", "GLM-5.2 Abliterated 754B (huihui)")]
     alias = "glm-5.2-754b-uncensored"
 else:
-    sources = [("orcarouter/GLM-5.3-Flash-Uncensored-GGUF", "GLM-5.3-Flash Uncensored (OrcaRouter)"),
-               ("huihui-ai/Huihui-GLM-5.3-Flash-abliterated-GGUF", "GLM-5.3-Flash Abliterated (huihui)")]
+    # huihui's build first (checked 7 Dec 2026): open to download, and made for the
+    # llama.cpp that is built here (architecture "glm5-next"). OrcaRouter's is gated (a
+    # Hugging Face login) and its files still carry the name from before llama.cpp
+    # supported the model ("glm5next"), which this llama.cpp does not load.
+    sources = [("huihui-ai/Huihui-GLM-5.3-Flash-abliterated-GGUF", "GLM-5.3-Flash Abliterated (huihui)"),
+               ("orcarouter/GLM-5.3-Flash-Uncensored-GGUF", "GLM-5.3-Flash Uncensored (OrcaRouter)")]
     alias = "glm-5.3-flash-uncensored"
 def quant_of(path):
     name = os.path.basename(path); folder = os.path.dirname(path)
@@ -384,6 +388,10 @@ cat > "$HOME/.local/bin/chat-start" <<'SH'
 #!/usr/bin/env bash
 export PATH="$HOME/.local/bin:$PATH"
 env=(DATA_DIR="$HOME/open-webui-data" ENABLE_PERSISTENT_CONFIG=False)
+# Nothing is sent out by the page itself: no usage statistics from the libraries it is
+# built on (Open WebUI's Docker image sets these three; an install like this one does
+# not), no version check against openwebui.com, no "share to the community" button
+env+=(SCARF_NO_ANALYTICS=true DO_NOT_TRACK=true ANONYMIZED_TELEMETRY=false ENABLE_VERSION_UPDATE_CHECK=False ENABLE_COMMUNITY_SHARING=False)
 # CHAT_LOGIN=on (add-chat.sh): a login on the page; the first account made is the
 # admin and the only one (sign-ups stay closed; Open WebUI lets the first one through)
 if [ -f "$HOME/.rv6m-chat-login" ]; then env+=(WEBUI_AUTH=True ENABLE_SIGNUP=False DEFAULT_USER_ROLE=pending)
@@ -415,7 +423,13 @@ if [ -x "$HOME/.local/bin/qwen-start" ]; then
     env+=(ENABLE_OPENAI_API=True OPENAI_API_BASE_URL=$api/v1 OPENAI_API_KEY=local)
   fi
   # The model for a chat page on another of your devices (tailnet only): https://<this machine>:8445/v1
-  sudo tailscale serve --bg --https=8445 "$api" >/dev/null 2>&1 || true
+  # It has no login of its own. With a login on this machine's chat page it stays closed:
+  # otherwise every device in the tailnet could use the model past that login.
+  if [ -f "$HOME/.rv6m-chat-login" ] && [ ! -f "$HOME/.rv6m-chat-page-off" ]; then
+    sudo tailscale serve --https=8445 off >/dev/null 2>&1 || true
+  else
+    sudo tailscale serve --bg --https=8445 "$api" >/dev/null 2>&1 || true
+  fi
 else
   env+=(ENABLE_OPENAI_API=False)
 fi

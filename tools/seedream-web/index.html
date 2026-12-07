@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Photo Edit · Seedream 5.5</title>
+<!--RELAY-->
+<style>
+  /* Same look as the phone edit page (tools/rv6-mobile/edit.html), cut down to the
+     two cloud modes: ✨ Edit (Seedream 5.5) and ✂️ Lift people → new picture. */
+  :root { --bg:#111; --panel:#1c1c1e; --text:#eee; --muted:#999; --accent:#4f8cff; --danger:#ff5a5a; }
+  * { box-sizing:border-box; min-width:0; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px -apple-system, system-ui, sans-serif;
+         padding:12px 16px 40px; max-width:760px; margin-inline:auto; }
+  h1 { font-size:18px; margin:4px 0 12px; }
+  .panel { background:var(--panel); border-radius:12px; padding:12px; margin-bottom:12px; }
+  button, .btn { font:inherit; border:0; border-radius:10px; padding:12px 14px; background:#333; color:var(--text); text-decoration:none; display:inline-block; text-align:center; }
+  button.primary { background:var(--accent); color:#fff; font-weight:600; width:100%; padding:16px; font-size:18px; }
+  button:disabled { opacity:.5; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .row > * { flex:1; }
+  label { display:block; color:var(--muted); font-size:14px; margin:10px 0 4px; }
+  textarea, select, input[type=text], input[type=password], input[type=url] { width:100%; font:inherit; color:var(--text);
+    background:#2a2a2c; border:1px solid #3a3a3c; border-radius:10px; padding:10px; }
+  textarea { min-height:90px; resize:vertical; line-height:1.45; }
+  .seg { display:flex; background:#2a2a2c; border-radius:10px; padding:3px; gap:3px; margin-bottom:10px; }
+  .seg button { flex:1; padding:10px 6px; background:transparent; }
+  .seg button.on { background:var(--accent); color:#fff; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+  .chip { padding:7px 11px; border-radius:16px; background:#2a2a2c; border:1px solid #3a3a3c; font-size:14px; }
+  .chip.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .hint { color:var(--muted); font-size:13px; }
+  .hidden { display:none !important; }
+  .pics { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; margin:8px 0; }
+  .pics:empty { display:none; }
+  .pics div { position:relative; }
+  .pics img { width:100%; aspect-ratio:1; object-fit:cover; border-radius:8px; display:block; background:
+    repeating-conic-gradient(#2a2a2c 0 25%, #222 0 50%) 50% / 16px 16px; }
+  .pics span { position:absolute; left:4px; bottom:4px; background:#000a; border-radius:6px; padding:1px 6px; font-size:12px; }
+  .pics button.x { position:absolute; right:4px; top:4px; padding:2px 8px; background:#000a; border-radius:12px; }
+  .pics div.off img { opacity:.3; }
+  .add { border:2px dashed #444; border-radius:12px; padding:22px 10px; text-align:center; color:var(--muted); cursor:pointer; }
+  #status { min-height:1.4em; color:var(--muted); white-space:pre-wrap; word-break:break-word; margin:8px 0; }
+  #status.err { color:var(--danger); }
+  #results figure { margin:0 0 14px; }
+  #results img { width:100%; border-radius:10px; display:block; background:
+    repeating-conic-gradient(#2a2a2c 0 25%, #222 0 50%) 50% / 20px 20px; }
+  #results figcaption { margin-top:6px; }
+  #results .row { margin-top:6px; }
+  #recentList { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; margin-top:8px; }
+  #recentList img { width:100%; aspect-ratio:1; object-fit:cover; border-radius:8px; display:block; cursor:pointer; }
+  details summary { cursor:pointer; color:var(--muted); }
+  .keyok { color:#7ad98c; }
+  .stub { border:1px solid #6b5a1f; background:#2b2510; border-radius:10px; padding:10px; margin-top:10px; font-size:14px; }
+  @media (hover:hover) and (pointer:fine) { button:not(:disabled):hover, .btn:hover { filter:brightness(1.25); cursor:pointer; } }
+</style>
+</head>
+<body>
+<h1>Photo Edit · Seedream 5.5</h1>
+
+<!-- Atlas Cloud key: typed here, kept only in this browser (localStorage) -->
+<div class="panel" id="keyBox">
+  <div class="row" style="align-items:baseline">
+    <div><b>Atlas Cloud key</b> <span id="keyState" class="hint"></span></div>
+    <button id="keyEdit" style="flex:none;padding:6px 12px">Change</button>
+  </div>
+  <div id="keyForm" class="hidden">
+    <label for="keyIn">Paste your key from console.atlascloud.ai → API Keys</label>
+    <input id="keyIn" type="password" autocomplete="off" spellcheck="false" placeholder="Atlas API key">
+    <div class="row" style="margin-top:8px">
+      <button id="keySave" class="btn" style="background:var(--accent);color:#fff">Save in this browser</button>
+      <button id="keyForget">Forget key</button>
+    </div>
+    <div class="hint" style="margin-top:6px">The key stays in this browser on this device. It is sent only to Atlas Cloud (or your own relay, below) with each request.</div>
+  </div>
+  <details style="margin-top:8px"><summary>Relay (only if the browser can't reach Atlas)</summary>
+    <label for="relayIn">Relay address, e.g. https://seedream-relay.yourname.workers.dev</label>
+    <input id="relayIn" type="url" autocomplete="off" spellcheck="false" placeholder="Empty = call Atlas Cloud directly">
+    <div class="hint" id="relayHint" style="margin-top:6px">Leave empty to call api.atlascloud.ai straight from the page. If you see "the browser couldn't reach Atlas", deploy worker.js from this folder (see README) and put its address here.</div>
+  </details>
+</div>
+
+<div class="panel">
+  <div class="seg" id="modes">
+    <button data-mode="edit" class="on">✨ Edit</button>
+    <button data-mode="lift">✂️ Lift people → new picture</button>
+  </div>
+
+  <!-- ✨ Edit: Seedream 5.5 edit on 1–10 pictures -->
+  <section id="editMode">
+    <div class="hint">Seedream 5.5 Edit on Atlas Cloud: describe the change. Picture 1 is the one edited; pictures 2–10 are extra references (a face, an outfit, a style). Paid per image; photos are sent to Atlas.</div>
+    <div id="editPics" class="pics"></div>
+    <label class="add" id="editAdd">＋ Add photos (up to 10)<input id="editFile" type="file" accept="image/*" multiple hidden></label>
+    <label for="editPrompt">What to change</label>
+    <textarea id="editPrompt" placeholder="e.g. make it golden hour, warm light, keep the people exactly as they are"></textarea>
+    <div class="chips" id="editChips"></div>
+  </section>
+
+  <!-- ✂️ Lift people: cut people out, then make a new picture with them -->
+  <section id="liftMode" class="hidden">
+    <div class="hint">Step 1 cuts the people out of your photos. Step 2 puts them into a new picture made by Seedream 5.5.</div>
+    <label style="margin-top:12px"><b style="color:var(--text)">1. Photos with the people</b></label>
+    <div id="liftPics" class="pics"></div>
+    <label class="add" id="liftAdd">＋ Add photos<input id="liftFile" type="file" accept="image/*" multiple hidden></label>
+    <label for="liftWho">Who to lift (optional)</label>
+    <input id="liftWho" type="text" placeholder="e.g. the two kids on the left, everyone">
+    <button id="liftGo" style="width:100%;margin-top:10px">✂️ Lift people</button>
+    <div class="stub" id="liftStub">The people-lift API isn't connected yet. Until it is, add cut-outs you already have (PNG stickers) below and step 2 works.</div>
+
+    <label style="margin-top:16px"><b style="color:var(--text)">2. Cut-outs</b> <span class="hint">(tap one to leave it out)</span></label>
+    <div id="cutPics" class="pics"></div>
+    <label class="add" id="cutAdd">＋ Add cut-outs you already have<input id="cutFile" type="file" accept="image/*" multiple hidden></label>
+    <label for="liftPrompt">The new picture</label>
+    <textarea id="liftPrompt" placeholder="e.g. put them together on a beach at sunset, natural light, keep their faces and clothes exactly the same"></textarea>
+    <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="liftSticker" style="width:22px;height:22px">Transparent background (stickers)</label>
+  </section>
+</div>
+
+<div class="panel">
+  <div class="row">
+    <div><label for="size">Size</label><select id="size"></select></div>
+    <div style="flex:none;width:96px"><label for="fmt">Format</label>
+      <select id="fmt"><option value="jpeg">JPEG</option><option value="png">PNG</option></select></div>
+  </div>
+  <div class="row">
+    <div><label for="bg">Background</label>
+      <select id="bg"><option value="auto">Auto</option><option value="opaque">Opaque</option><option value="transparent">Transparent (PNG only)</option></select></div>
+    <div style="flex:none;width:96px"><label for="count">Variations</label>
+      <select id="count"><option>1</option><option>2</option><option>3</option><option>4</option></select></div>
+  </div>
+  <div class="hint" id="costHint" style="margin-top:8px"></div>
+  <button class="primary" id="go" style="margin-top:12px">Generate</button>
+  <div id="status"></div>
+</div>
+
+<div id="results"></div>
+
+<div class="panel" id="recent">
+  <b>Recent</b> <span class="hint">(this browser; Atlas links may expire, so save the ones you keep)</span>
+  <div id="recentList"></div>
+</div>
+
+<script>
+{
+const MODEL = 'bytedance/seedream-v5.5/edit';
+// window.ATLAS_BASE is set when the page is served by worker.js (same-origin relay)
+const DIRECT = 'https://api.atlascloud.ai';
+const $ = id => document.getElementById(id);
+const store = {
+  get(k) { try { return localStorage.getItem('sd55.' + k) || ''; } catch (e) { return ''; } },
+  set(k, v) { try { v ? localStorage.setItem('sd55.' + k, v) : localStorage.removeItem('sd55.' + k); } catch (e) {} },
+};
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const setStatus = (msg, err) => { $('status').textContent = msg; $('status').classList.toggle('err', !!err); };
+
+// ---- Key and relay ----------------------------------------------------------
+function showKey() {
+  const k = store.get('key');
+  $('keyState').innerHTML = k ? `<span class="keyok">saved</span> (ends …${esc(k.slice(-4))})` : 'not set';
+  $('keyForm').classList.toggle('hidden', !!k);
+  $('keyEdit').classList.toggle('hidden', !k);
+}
+$('keyEdit').onclick = () => { $('keyForm').classList.remove('hidden'); $('keyIn').focus(); };
+$('keySave').onclick = () => {
+  // Drop spaces and bracketed-paste junk some keyboards add
+  const k = $('keyIn').value.replace(/\[20[01]~/g, '').replace(/\s+/g, '');
+  if (!k) return setStatus('Paste the key first.', true);
+  store.set('key', k); $('keyIn').value = ''; showKey(); setStatus('Key saved in this browser.');
+};
+$('keyForget').onclick = () => { store.set('key', ''); $('keyIn').value = ''; showKey(); setStatus('Key removed from this browser.'); };
+$('relayIn').value = store.get('relay');
+$('relayIn').onchange = () => store.set('relay', $('relayIn').value.trim().replace(/\/+$/, ''));
+if (window.ATLAS_BASE) $('relayHint').textContent = 'This page is served by your relay, so it already goes through it. Leave this empty.';
+const base = () => store.get('relay') || window.ATLAS_BASE || DIRECT;
+showKey();
+
+// ---- Atlas Cloud: submit, then poll until done ------------------------------
+// Atlas wraps replies as {code, message, data:{...}}; look inside data first,
+// then anywhere (the old VM code found ids and outputs nested differently).
+function find(obj, keys) {
+  if (Array.isArray(obj)) { for (const v of obj) { const r = find(v, keys); if (r != null) return r; } return null; }
+  if (obj && typeof obj === 'object') {
+    for (const k of keys) if (obj[k] != null && obj[k] !== '' && !(Array.isArray(obj[k]) && !obj[k].length)) return obj[k];
+    for (const v of Object.values(obj)) { const r = find(v, keys); if (r != null) return r; }
+  }
+  return null;
+}
+async function atlas(method, path, body) {
+  const key = store.get('key');
+  if (!key) throw new Error('Add your Atlas Cloud key at the top first.');
+  let r;
+  try {
+    r = await fetch(base() + path, {
+      method, headers: { Authorization: 'Bearer ' + key, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch (e) {
+    // fetch throws TypeError for blocked cross-site calls (CORS) and network drops alike
+    const err = new Error(base() === DIRECT
+      ? "The browser couldn't reach Atlas Cloud. If you're online, Atlas is refusing calls from web pages: set up the relay (README) and put its address under Relay."
+      : "The browser couldn't reach the relay at " + base() + ". Check the address and that the relay is deployed.");
+    err.network = true; throw err;
+  }
+  const text = await r.text();
+  let j; try { j = JSON.parse(text); } catch (e) { j = { message: text.slice(0, 300) }; }
+  if (!r.ok || (typeof j.code === 'number' && j.code >= 400)) {
+    const msg = j.message || j.msg || j.error || text.slice(0, 300);
+    const err = new Error(r.status === 401 || r.status === 403 ? `Atlas rejected the key (${r.status}). Copy it again from the Atlas console.` : `Atlas said ${r.status}: ${msg}`);
+    err.status = r.status; throw err;
+  }
+  return j;
+}
+async function runJob(body, onTick) {
+  const sub = await atlas('POST', '/api/v1/model/generateImage', body);
+  const id = find(sub.data || sub, ['id', 'prediction_id', 'request_id']);
+  if (!id) throw new Error('Atlas gave no job id: ' + JSON.stringify(sub).slice(0, 300));
+  const t0 = Date.now();
+  for (;;) {
+    await new Promise(r => setTimeout(r, 2000));
+    let res;
+    try { res = await atlas('GET', '/api/v1/model/prediction/' + encodeURIComponent(id)); }
+    catch (e) {
+      // A brand-new job can be "not found" for a few seconds
+      if (e.status === 404 && Date.now() - t0 < 60000) continue;
+      throw e;
+    }
+    const d = res.data || res;
+    const status = String(find(d, ['status']) || '').toLowerCase();
+    onTick && onTick(status, Math.round((Date.now() - t0) / 1000));
+    if (['completed', 'succeeded', 'success', 'done'].includes(status)) {
+      const out = find(d, ['outputs', 'output', 'images', 'urls']);
+      let url = Array.isArray(out) ? out[0] : out;
+      if (url && typeof url === 'object') url = find(url, ['url', 'image']);
+      if (typeof url !== 'string') throw new Error('Atlas finished but sent no picture: ' + JSON.stringify(d).slice(0, 300));
+      if (!/^(https?:|data:)/.test(url)) url = 'data:image/png;base64,' + url;
+      return url;
+    }
+    if (['failed', 'error', 'canceled', 'cancelled'].includes(status))
+      throw new Error('Atlas job failed: ' + (find(d, ['error', 'message']) || 'no reason given'));
+    if (Date.now() - t0 > 5 * 60000) throw new Error('Atlas took over 5 minutes. Job id ' + id + '.');
+  }
+}
+
+// ---- Pictures: phone photos become data URIs Atlas accepts --------------------
+// Long side capped at 2560 px so 10 phone photos stay a sensible upload; JPEG
+// unless the picture has transparency (cut-outs keep their alpha as PNG).
+const MAX_SIDE = 2560;
+async function toRef(file) {
+  const bmp = await createImageBitmap(file).catch(() => null);
+  let img = bmp;
+  if (!img) {
+    img = new Image(); img.src = URL.createObjectURL(file);
+    await img.decode().catch(() => { throw new Error(`Couldn't read ${file.name}.`); });
+  }
+  const w0 = img.width, h0 = img.height, s = Math.min(1, MAX_SIDE / Math.max(w0, h0));
+  const c = document.createElement('canvas');
+  c.width = Math.round(w0 * s); c.height = Math.round(h0 * s);
+  const g = c.getContext('2d'); g.drawImage(img, 0, 0, c.width, c.height);
+  let alpha = false;
+  if (/png|webp|gif/i.test(file.type)) {
+    const px = g.getImageData(0, 0, c.width, c.height).data;
+    for (let i = 3; i < px.length; i += 16) if (px[i] < 250) { alpha = true; break; }
+  }
+  return { src: c.toDataURL(alpha ? 'image/png' : 'image/jpeg', 0.92), w: c.width, h: c.height, on: true };
+}
+const lists = { edit: [], lift: [], cut: [] };
+function drawPics(name) {
+  const el = $(name + 'Pics'), L = lists[name];
+  el.innerHTML = L.map((p, i) => `<div class="${p.on ? '' : 'off'}" data-i="${i}"><img src="${esc(p.src)}" alt="">` +
+    `<span>${name === 'edit' ? (i ? 'ref ' + (i + 1) : '1 · edit') : i + 1}</span><button class="x" data-x="${i}">✕</button></div>`).join('');
+  $(name + 'Add').classList.toggle('hidden', L.length >= 10);
+  updateHint();
+}
+function wirePics(name) {
+  $(name + 'File').onchange = async e => {
+    const files = [...e.target.files]; e.target.value = '';
+    const room = 10 - lists[name].length;
+    if (files.length > room) setStatus(`Only ${room} more fit (10 at most); the rest were left out.`, true);
+    for (const f of files.slice(0, room)) {
+      try { lists[name].push(await toRef(f)); } catch (err) { setStatus(err.message, true); }
+    }
+    drawPics(name);
+  };
+  $(name + 'Pics').onclick = e => {
+    const x = e.target.closest('[data-x]'), d = e.target.closest('[data-i]');
+    if (x) { lists[name].splice(+x.dataset.x, 1); return drawPics(name); }
+    if (d && name === 'cut') { const p = lists.cut[+d.dataset.i]; p.on = !p.on; drawPics(name); }
+  };
+}
+['edit', 'lift', 'cut'].forEach(wirePics);
+
+// Paste or drop photos onto the page (computer)
+const addFiles = async files => {
+  const name = mode === 'edit' ? 'edit' : 'lift';
+  for (const f of [...files].filter(f => f.type.startsWith('image/')).slice(0, 10 - lists[name].length))
+    lists[name].push(await toRef(f));
+  drawPics(name);
+};
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files); });
+document.addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])]; if (f.length) addFiles(f); });
+
+// ---- Modes ------------------------------------------------------------------
+let mode = store.get('mode') === 'lift' ? 'lift' : 'edit';
+function setMode(m) {
+  mode = m; store.set('mode', m);
+  document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  $('editMode').classList.toggle('hidden', m !== 'edit');
+  $('liftMode').classList.toggle('hidden', m !== 'lift');
+  $('go').textContent = m === 'edit' ? 'Generate' : '2. Create new picture';
+  updateHint();
+}
+$('modes').onclick = e => { const b = e.target.closest('button'); if (b) setMode(b.dataset.mode); };
+
+const CHIPS = ['keep the people exactly as they are', 'natural light', 'remove the background clutter',
+  'golden hour', 'make it look like a film photo', 'clean studio background'];
+$('editChips').innerHTML = CHIPS.map(c => `<button class="chip">${esc(c)}</button>`).join('');
+$('editChips').onclick = e => {
+  const b = e.target.closest('.chip'); if (!b) return;
+  const t = $('editPrompt'); t.value = (t.value.trim() ? t.value.trim().replace(/[.,]?$/, ', ') : '') + b.textContent;
+  store.set('editPrompt', t.value);
+};
+for (const id of ['editPrompt', 'liftPrompt', 'liftWho']) {
+  $(id).value = store.get(id);
+  $(id).oninput = () => store.set(id, $(id).value);
+}
+
+// ---- Size, format, background ----------------------------------------------
+// The 32 sizes from Atlas's Seedream 5.5 reference: 8 shapes × 4 tiers.
+const SHAPES = ['1:1', '4:3', '3:4', '16:9', '9:16', '3:2', '2:3', '21:9'];
+const TIERS = {
+  'Largest': ['2880*2880', '3264*2448', '2448*3264', '3840*2160', '2160*3840', '3504*2336', '2336*3504', '4368*1872'],
+  '2K': ['2048*2048', '2368*1776', '1776*2368', '2816*1584', '1584*2816', '2496*1664', '1664*2496', '3136*1344'],
+  '1.5K': ['1536*1536', '1792*1344', '1344*1792', '2048*1152', '1152*2048', '1872*1248', '1248*1872', '2352*1008'],
+  '1K': ['1024*1024', '1152*864', '864*1152', '1424*800', '800*1424', '1248*832', '832*1248', '1568*672'],
+};
+$('size').innerHTML = ['2K', '1.5K', '1K', 'Largest'].map(t =>
+  `<option value="match:${t}">Match photo's shape · ${t}</option>`).join('') +
+  Object.entries(TIERS).map(([t, l]) => `<optgroup label="${t}">` +
+    l.map((s, i) => `<option value="${s}">${SHAPES[i]} · ${s.replace('*', '×')}</option>`).join('') + '</optgroup>').join('');
+// The output doesn't follow the input's shape by itself; pick the preset closest to picture 1
+function pickSize(first) {
+  const v = $('size').value;
+  if (!v.startsWith('match:')) return v;
+  const list = TIERS[v.slice(6)];
+  if (!first) return list[0];
+  const r = Math.log(first.w / first.h);
+  return list.reduce((a, b) => {
+    const d = s => { const [w, h] = s.split('*').map(Number); return Math.abs(Math.log(w / h) - r); };
+    return d(b) < d(a) ? b : a;
+  });
+}
+for (const id of ['size', 'fmt', 'bg', 'count']) {
+  const v = store.get(id); if (v && [...$(id).options].some(o => o.value === v)) $(id).value = v;
+  $(id).addEventListener('change', () => { store.set(id, $(id).value); fixFormat(id); updateHint(); });
+}
+// Transparent needs PNG (Atlas rejects jpeg + transparent)
+function fixFormat(changed) {
+  if ($('bg').value === 'transparent' && $('fmt').value !== 'png') {
+    if (changed === 'fmt') $('bg').value = 'auto'; else $('fmt').value = 'png';
+  }
+}
+$('liftSticker').onchange = () => { if ($('liftSticker').checked) { $('bg').value = 'transparent'; fixFormat('bg'); } updateHint(); };
+function updateHint() {
+  const refs = mode === 'edit' ? lists.edit : lists.cut.filter(p => p.on);
+  const n = +$('count').value;
+  $('costHint').textContent = refs.length
+    ? `${refs.length} picture${refs.length > 1 ? 's' : ''} in → ${n} paid Seedream 5.5 image${n > 1 ? 's' : ''} at ${pickSize(refs[0]).replace('*', '×')}.`
+    : mode === 'edit' ? 'Add a photo to start.' : 'Lift people (step 1) or add cut-outs to make a new picture.';
+}
+
+// ---- ✂️ Lift people (step 1) --------------------------------------------------
+// TODO(people-lift API): Justin is sending the API for this step. Replace the body of
+// liftPeople with the real call. It gets the photos (data URIs) and the "who" text and
+// must return a list of cut-outs, each a PNG data URI or URL with a transparent
+// background. Everything after it (step 2, Create new picture) already works.
+async function liftPeople(photos, who) {
+  throw new Error("The people-lift API isn't connected yet. Add cut-outs you already have under step 2 for now.");
+}
+$('liftGo').onclick = async () => {
+  if (!lists.lift.length) return setStatus('Add a photo with the people first.', true);
+  $('liftGo').disabled = true; setStatus('Lifting people…');
+  try {
+    const cuts = await liftPeople(lists.lift.map(p => p.src), $('liftWho').value.trim());
+    for (const src of cuts.slice(0, 10 - lists.cut.length)) {
+      const im = new Image(); im.src = src; await im.decode().catch(() => {});
+      lists.cut.push({ src, w: im.naturalWidth || 1, h: im.naturalHeight || 1, on: true });
+    }
+    drawPics('cut'); setStatus(`${cuts.length} cut-out${cuts.length === 1 ? '' : 's'} ready. Describe the new picture and tap Create.`);
+  } catch (e) { setStatus(e.message, true); }
+  finally { $('liftGo').disabled = false; }
+};
+
+// ---- Generate ---------------------------------------------------------------
+$('go').onclick = async () => {
+  const refs = mode === 'edit' ? lists.edit : lists.cut.filter(p => p.on);
+  const prompt = (mode === 'edit' ? $('editPrompt') : $('liftPrompt')).value.trim();
+  if (!refs.length) return setStatus(mode === 'edit' ? 'Add a photo first.' : 'Lift people or add cut-outs first.', true);
+  if (!prompt) return setStatus(mode === 'edit' ? 'Say what to change.' : 'Describe the new picture.', true);
+  if (!store.get('key')) { $('keyForm').classList.remove('hidden'); return setStatus('Add your Atlas Cloud key at the top first.', true); }
+  fixFormat('bg');
+  const body = {
+    model: MODEL, prompt, reference_images: refs.map(p => p.src), size: pickSize(refs[0]),
+    output_format: $('fmt').value, background: $('bg').value, enable_sync_mode: false, enable_base64_output: false,
+  };
+  const n = +$('count').value;
+  $('go').disabled = true;
+  const ticks = new Array(n).fill('sending');
+  const show = () => setStatus(`Seedream 5.5 · ${body.size.replace('*', '×')} · ` + ticks.join(' · '));
+  show();
+  const started = Date.now();
+  const jobs = await Promise.allSettled(Array.from({ length: n }, (_, i) =>
+    runJob(body, (st, s) => { ticks[i] = `${st || 'waiting'} ${s}s`; show(); })
+      .then(url => { ticks[i] = 'done'; show(); addResult(url, prompt, body.size); return url; })));
+  $('go').disabled = false;
+  const bad = jobs.filter(j => j.status === 'rejected');
+  const ok = n - bad.length, secs = Math.round((Date.now() - started) / 1000);
+  if (!bad.length) setStatus(`Done in ${secs}s.`);
+  else setStatus((ok ? `${ok} of ${n} done. ` : '') + bad[0].reason.message, true);
+};
+
+// ---- Results ----------------------------------------------------------------
+let recent = []; try { recent = JSON.parse(store.get('recent') || '[]'); } catch (e) {}
+function addResult(url, prompt, size) {
+  const fig = document.createElement('figure');
+  fig.className = 'panel';
+  fig.innerHTML = `<img alt="Result"><figcaption class="hint"></figcaption>
+    <div class="row"><button data-a="again">Edit this</button><button data-a="ref">Add as reference</button>
+    <a class="btn" target="_blank" rel="noopener">Open full size</a></div>`;
+  fig.querySelector('img').src = url;
+  fig.querySelector('figcaption').textContent = `${size.replace('*', '×')} · ${prompt}`;
+  const a = fig.querySelector('a');
+  if (url.startsWith('http')) a.href = url; else a.remove();
+  fig.onclick = e => {
+    const b = e.target.closest('[data-a]'); if (!b) return;
+    const [w, h] = size.split('*').map(Number), p = { src: url, w, h, on: true };
+    setMode('edit');
+    if (b.dataset.a === 'again') lists.edit.unshift(p); else lists.edit.push(p);
+    lists.edit.splice(10); drawPics('edit');
+    setStatus(b.dataset.a === 'again' ? 'The result is now picture 1. Say what to change next.' : 'Added as a reference picture.');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  $('results').prepend(fig);
+  if (url.startsWith('http')) {
+    recent = [{ url, prompt, size }, ...recent.filter(r => r.url !== url)].slice(0, 24);
+    store.set('recent', JSON.stringify(recent)); drawRecent();
+  }
+}
+function drawRecent() {
+  $('recent').classList.toggle('hidden', !recent.length);
+  $('recentList').innerHTML = recent.map((r, i) => `<img data-r="${i}" src="${esc(r.url)}" alt="" loading="lazy">`).join('');
+}
+$('recentList').onclick = e => {
+  const r = recent[+e.target.dataset.r]; if (!r) return;
+  addResult(r.url, r.prompt, r.size); window.scrollTo({ top: $('results').offsetTop, behavior: 'smooth' });
+};
+drawRecent();
+setMode(mode);
+['edit', 'lift', 'cut'].forEach(drawPics);
+}
+</script>
+</body>
+</html>

@@ -97,20 +97,15 @@
     <div class="chips" id="editChips"></div>
   </section>
 
-  <!-- ✂️ Lift people: cut people out, then make a new picture with them -->
+  <!-- ✂️ Lift people: the same ✂️ Lift as the VM page (lift.js), then a new picture from it -->
   <section id="liftMode" class="hidden">
-    <div class="hint">Step 1 cuts the people out of your photos. Step 2 puts them into a new picture made by Seedream 5.5.</div>
-    <label style="margin-top:12px"><b style="color:var(--text)">1. Photos with the people</b></label>
-    <div id="liftPics" class="pics"></div>
-    <label class="add" id="liftAdd">＋ Add photos<input id="liftFile" type="file" accept="image/*" multiple hidden></label>
-    <label for="liftWho">Who to lift (optional)</label>
-    <input id="liftWho" type="text" placeholder="e.g. the two kids on the left, everyone">
-    <button id="liftGo" style="width:100%;margin-top:10px">✂️ Lift people</button>
-    <div class="stub" id="liftStub">The people-lift API isn't connected yet. Until it is, add cut-outs you already have (PNG stickers) below and step 2 works.</div>
+    <div class="hint">Step 1 opens ✂️ Lift: tap people in your photos to lift them out and arrange them into a new picture. It runs on this device; nothing is sent anywhere. Step 2 has Seedream 5.5 turn that into the finished picture.</div>
+    <button id="liftGo" style="width:100%;margin-top:12px">✂️ 1. Lift people from photos</button>
+    <div class="hint" id="liftLoad" style="margin-top:6px">The first time, Lift downloads its two small people-finding models (about 9 MB).</div>
 
-    <label style="margin-top:16px"><b style="color:var(--text)">2. Cut-outs</b> <span class="hint">(tap one to leave it out)</span></label>
+    <label style="margin-top:16px"><b style="color:var(--text)">2. Pictures for the new image</b> <span class="hint">(from Lift, or add your own; tap one to leave it out)</span></label>
     <div id="cutPics" class="pics"></div>
-    <label class="add" id="cutAdd">＋ Add cut-outs you already have<input id="cutFile" type="file" accept="image/*" multiple hidden></label>
+    <label class="add" id="cutAdd">＋ Add pictures or cut-outs you already have<input id="cutFile" type="file" accept="image/*" multiple hidden></label>
     <label for="liftPrompt">The new picture</label>
     <textarea id="liftPrompt" placeholder="e.g. put them together on a beach at sunset, natural light, keep their faces and clothes exactly the same"></textarea>
     <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="liftSticker" style="width:22px;height:22px">Transparent background (stickers)</label>
@@ -264,7 +259,7 @@ async function toRef(file) {
   }
   return { src: c.toDataURL(alpha ? 'image/png' : 'image/jpeg', 0.92), w: c.width, h: c.height, on: true };
 }
-const lists = { edit: [], lift: [], cut: [] };
+const lists = { edit: [], cut: [] };
 function drawPics(name) {
   const el = $(name + 'Pics'), L = lists[name];
   el.innerHTML = L.map((p, i) => `<div class="${p.on ? '' : 'off'}" data-i="${i}"><img src="${esc(p.src)}" alt="">` +
@@ -288,18 +283,20 @@ function wirePics(name) {
     if (d && name === 'cut') { const p = lists.cut[+d.dataset.i]; p.on = !p.on; drawPics(name); }
   };
 }
-['edit', 'lift', 'cut'].forEach(wirePics);
+['edit', 'cut'].forEach(wirePics);
 
 // Paste or drop photos onto the page (computer)
 const addFiles = async files => {
-  const name = mode === 'edit' ? 'edit' : 'lift';
+  const name = mode === 'edit' ? 'edit' : 'cut';
   for (const f of [...files].filter(f => f.type.startsWith('image/')).slice(0, 10 - lists[name].length))
     lists[name].push(await toRef(f));
   drawPics(name);
 };
 document.addEventListener('dragover', e => e.preventDefault());
-document.addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files); });
-document.addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])]; if (f.length) addFiles(f); });
+// ✂️ Lift takes its own drops and pastes while it's open
+const liftOpen = () => { const s = document.getElementById('lf-sheet'); return !!s && !s.hidden; };
+document.addEventListener('drop', e => { e.preventDefault(); if (!liftOpen() && e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files); });
+document.addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])]; if (f.length && !liftOpen()) addFiles(f); });
 
 // ---- Modes ------------------------------------------------------------------
 let mode = store.get('mode') === 'lift' ? 'lift' : 'edit';
@@ -321,7 +318,7 @@ $('editChips').onclick = e => {
   const t = $('editPrompt'); t.value = (t.value.trim() ? t.value.trim().replace(/[.,]?$/, ', ') : '') + b.textContent;
   store.set('editPrompt', t.value);
 };
-for (const id of ['editPrompt', 'liftPrompt', 'liftWho']) {
+for (const id of ['editPrompt', 'liftPrompt']) {
   $(id).value = store.get(id);
   $(id).oninput = () => store.set(id, $(id).value);
 }
@@ -367,28 +364,52 @@ function updateHint() {
   const n = +$('count').value;
   $('costHint').textContent = refs.length
     ? `${refs.length} picture${refs.length > 1 ? 's' : ''} in → ${n} paid Seedream 5.5 image${n > 1 ? 's' : ''} at ${pickSize(refs[0]).replace('*', '×')}.`
-    : mode === 'edit' ? 'Add a photo to start.' : 'Lift people (step 1) or add cut-outs to make a new picture.';
+    : mode === 'edit' ? 'Add a photo to start.' : 'Lift people (step 1) or add pictures to make a new one.';
 }
 
-// ---- ✂️ Lift people (step 1) --------------------------------------------------
-// TODO(people-lift API): Justin is sending the API for this step. Replace the body of
-// liftPeople with the real call. It gets the photos (data URIs) and the "who" text and
-// must return a list of cut-outs, each a PNG data URI or URL with a transparent
-// background. Everything after it (step 2, Create new picture) already works.
-async function liftPeople(photos, who) {
-  throw new Error("The people-lift API isn't connected yet. Add cut-outs you already have under step 2 for now.");
+// ---- ✂️ Lift people (step 1): lift.js, the same Lift as the VM page ----------
+// Without the VM it skips SAM's one-person refinement and 🧹 Remove; tapping,
+// arranging and hand-back run in the browser. In the one-file build lift.js is
+// inside this page (window.LIFT_SRC) and loads from a blob: URL.
+let liftMod = null;
+async function loadLift() {
+  if (liftMod) return liftMod;
+  const url = window.LIFT_SRC ? URL.createObjectURL(new Blob([window.LIFT_SRC], { type: 'text/javascript' })) : './lift.js';
+  liftMod = await import(url);
+  return liftMod;
+}
+const blobToRef = async (blob, name) => toRef(new File([blob], name, { type: blob.type || 'image/jpeg' }));
+// ↻ Turn inside Lift: Seedream 5.5 redraws one lifted person from another angle on a
+// transparent background. Base64 output, so the picture comes back without a second download.
+async function liftTurn(png, prompt, w, h) {
+  const ref = await blobToRef(png, 'turn.png');
+  const list = Object.values(TIERS).flat(), r = Math.log(w / h);
+  const size = TIERS['2K'].reduce((a, b) => {
+    const d = s => { const [x, y] = s.split('*').map(Number); return Math.abs(Math.log(x / y) - r); };
+    return d(b) < d(a) ? b : a;
+  });
+  const url = await runJob({ model: MODEL, prompt, reference_images: [ref.src], size: list.includes(`${w}*${h}`) ? `${w}*${h}` : size,
+    output_format: 'png', background: 'transparent', enable_sync_mode: false, enable_base64_output: true });
+  return (await fetch(url)).blob();
 }
 $('liftGo').onclick = async () => {
-  if (!lists.lift.length) return setStatus('Add a photo with the people first.', true);
-  $('liftGo').disabled = true; setStatus('Lifting people…');
+  $('liftGo').disabled = true; setStatus('Opening ✂️ Lift…');
   try {
-    const cuts = await liftPeople(lists.lift.map(p => p.src), $('liftWho').value.trim());
-    for (const src of cuts.slice(0, 10 - lists.cut.length)) {
-      const im = new Image(); im.src = src; await im.decode().catch(() => {});
-      lists.cut.push({ src, w: im.naturalWidth || 1, h: im.naturalHeight || 1, on: true });
-    }
-    drawPics('cut'); setStatus(`${cuts.length} cut-out${cuts.length === 1 ? '' : 's'} ready. Describe the new picture and tap Create.`);
-  } catch (e) { setStatus(e.message, true); }
+    const lift = await loadLift();
+    setStatus('');
+    lift.openLift({
+      noVm: true, photo: null, photoKey: 0,
+      turn: store.get('key') ? liftTurn : null,
+      useHint: '"Use as the photo" makes it picture 1 for the new image; "Add as extra photo" adds it beside it.',
+      onUse: async (blob, as) => {
+        const p = await blobToRef(blob, 'lift.jpg');
+        if (as === 'more') lists.cut.push(p); else lists.cut.unshift(p);
+        lists.cut.splice(10); drawPics('cut'); setMode('lift');
+        setStatus('Your lifted picture is in step 2. Describe the new picture and tap Create.');
+        $('liftPrompt').focus();
+      },
+    });
+  } catch (e) { setStatus("Couldn't open ✂️ Lift: " + e.message + ' (it needs the internet the first time).', true); }
   finally { $('liftGo').disabled = false; }
 };
 
@@ -396,7 +417,7 @@ $('liftGo').onclick = async () => {
 $('go').onclick = async () => {
   const refs = mode === 'edit' ? lists.edit : lists.cut.filter(p => p.on);
   const prompt = (mode === 'edit' ? $('editPrompt') : $('liftPrompt')).value.trim();
-  if (!refs.length) return setStatus(mode === 'edit' ? 'Add a photo first.' : 'Lift people or add cut-outs first.', true);
+  if (!refs.length) return setStatus(mode === 'edit' ? 'Add a photo first.' : 'Lift people (step 1) or add a picture first.', true);
   if (!prompt) return setStatus(mode === 'edit' ? 'Say what to change.' : 'Describe the new picture.', true);
   if (!store.get('key')) { $('keyForm').classList.remove('hidden'); return setStatus('Add your Atlas Cloud key at the top first.', true); }
   fixFormat('bg');
@@ -457,7 +478,7 @@ $('recentList').onclick = e => {
 };
 drawRecent();
 setMode(mode);
-['edit', 'lift', 'cut'].forEach(drawPics);
+['edit', 'cut'].forEach(drawPics);
 }
 </script>
 </body>

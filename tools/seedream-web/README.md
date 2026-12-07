@@ -8,10 +8,12 @@ browser, so it works while the GPU VM is off. Same dark phone layout, two modes:
   size, JPEG/PNG, background auto/opaque/transparent, 1 to 4 variations. Each result has
   *Edit this* (it becomes picture 1, sent to Atlas by its URL), *Add as reference* and
   *Open full size*.
-- **✂️ Lift people → new picture:** step 1 cuts people out of your photos, step 2 sends
-  the cut-outs to Seedream 5.5 with a description of the new picture. **Step 1 is a
-  stub** until the people-lift API is wired in: see `liftPeople()` in `index.html`
-  (marked `TODO(people-lift API)`). Step 2 works now with cut-outs you add yourself.
+- **✂️ Lift people → new picture:** step 1 is the same ✂️ Lift as the VM page
+  (`lift.js`, copied here): tap people in one or more photos to lift them out and arrange
+  them into a new picture. It runs on the device with MediaPipe (models load from the
+  CDN the first time, about 9 MB). Without the VM it skips SAM's one-person refinement
+  and 🧹 Remove; ↻ Turn uses Seedream 5.5 directly. Step 2 sends the picture (plus any
+  extra ones) to Seedream 5.5 with a description of the new image.
 
 Defaults: size *Match photo's shape · 2K* (the 2K preset closest to picture 1, since
 Seedream doesn't follow the input's shape by itself), JPEG, background Auto, 1 variation.
@@ -23,29 +25,38 @@ stay PNG. Your choices, prompts and the last 24 results are remembered in the br
 You paste it at the top of the page. It's kept only in that browser's localStorage and
 sent with each request. It's never in this repo or in the worker.
 
+## Files
+
+- `seedream-edit.html`: **the one file to use.** Everything is inside it, Lift included.
+  Open it in Chrome, Safari or Edge on a computer, or host it anywhere static.
+- `worker.js`: the same page plus a relay to Atlas, as one Cloudflare Worker.
+- `index.html`, `lift.js`, `worker.src.js`: the sources; `build-worker.py` builds the two
+  files above from them.
+
 ## Opening it on the phone
 
-The page is one HTML file. Two ways to run it:
+An HTML file opened from the iPhone Files app doesn't run its scripts, so the page needs
+an address:
 
-1. **Cloudflare Worker (recommended, free):** `worker.js` serves the page *and* relays
-   its three Atlas calls from the same address, so the browser never makes a cross-site
-   call that Atlas could refuse.
+1. **GitHub Pages or any static host:** put `seedream-edit.html` there as `index.html`.
+   It calls `api.atlascloud.ai` directly. If Atlas refuses calls from web pages, the page
+   says "the browser couldn't reach Atlas Cloud"; then use the worker, or deploy it and
+   put its address under *Relay*.
+2. **Cloudflare Worker (free):** serves the page *and* relays its Atlas calls from the
+   same address, so Atlas can't refuse them.
    1. dash.cloudflare.com → Workers & Pages → Create → Create Worker → name it
       (e.g. `seedream`) → Deploy.
    2. Edit code → replace everything with the contents of `worker.js` → Deploy.
-   3. Open `https://seedream.<your-subdomain>.workers.dev/` on the phone, Share → Add to
-      Home Screen, paste the Atlas key once.
-2. **Any static host** (e.g. the VM next to edit.html): open `index.html`. It calls
-   `api.atlascloud.ai` directly. If Atlas refuses calls from web pages, the page says
-   "the browser couldn't reach Atlas Cloud"; then deploy the worker and put its address
-   under *Relay*.
+   3. Open `https://seedream.<your-subdomain>.workers.dev/` on the phone.
+
+Either way: Share → Add to Home Screen makes it open like an app. Paste the Atlas key once.
 
 The worker forwards only `generateImage`, `prediction/{id}` and `uploadMedia` to
 `https://api.atlascloud.ai`, with the key the page sent; everything else gets 404.
 
 ## Changing the page
 
-Edit `index.html` (and `worker.src.js` for the relay), then rebuild the paste-in file:
+Edit `index.html`, `lift.js` or `worker.src.js`, then rebuild `seedream-edit.html` and `worker.js`:
 
 ```
 python3 build-worker.py

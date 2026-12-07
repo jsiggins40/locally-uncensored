@@ -41,7 +41,11 @@
     repeating-conic-gradient(#2a2a2c 0 25%, #222 0 50%) 50% / 16px 16px; }
   .pics span { position:absolute; left:4px; bottom:4px; background:#000a; border-radius:6px; padding:1px 6px; font-size:12px; }
   .pics button.x { position:absolute; right:4px; top:4px; padding:2px 8px; background:#000a; border-radius:12px; }
+  .pics div { cursor:pointer; }
   .pics div.off img { opacity:.3; }
+  .pics .tick { position:absolute; left:4px; top:4px; width:26px; height:26px; border-radius:50%; border:2px solid #fff;
+    background:#0006; color:#fff; font-size:15px; line-height:22px; text-align:center; box-shadow:0 1px 3px #000a; }
+  .pics .tick.on { background:var(--accent); border-color:var(--accent); }
   .add { border:2px dashed #444; border-radius:12px; padding:22px 10px; text-align:center; color:var(--muted); cursor:pointer; }
   #status { min-height:1.4em; color:var(--muted); white-space:pre-wrap; word-break:break-word; margin:8px 0; }
   #status.err { color:var(--danger); }
@@ -91,9 +95,12 @@
 
   <!-- ✨ Edit: Seedream 5.5 edit on 1–10 pictures -->
   <section id="editMode">
-    <div class="hint">Seedream 5.5 Edit on Atlas Cloud: describe the change. Picture 1 is the one edited; pictures 2–10 are extra references (a face, an outfit, a style). Paid per image; photos are sent to Atlas.</div>
+    <div class="hint">Seedream 5.5 Edit on Atlas Cloud: describe the change. The first ticked picture is the one edited; the other ticked ones are references (a face, an outfit, a style). Paid per image; photos are sent to Atlas.</div>
+    <div class="row hidden" id="editTools" style="margin-top:8px"><span class="hint" id="editCount"></span>
+      <button data-all="on" style="flex:none;padding:6px 12px">Tick all</button><button data-all="off" style="flex:none;padding:6px 12px">Untick all</button></div>
     <div id="editPics" class="pics"></div>
-    <label class="add" id="editAdd">＋ Add photos (up to 10)<input id="editFile" type="file" accept="image/*" multiple hidden></label>
+    <div class="hint">Tap a photo to tick or untick it. Only ticked ones are sent (10 at most); the first ticked one is edited.</div>
+    <label class="add" id="editAdd" style="margin-top:8px">＋ Add photos<input id="editFile" type="file" accept="image/*" multiple hidden></label>
     <label for="editPrompt">What to change</label>
     <textarea id="editPrompt" placeholder="e.g. make it golden hour, warm light, keep the people exactly as they are"></textarea>
     <div class="chips" id="editChips"></div>
@@ -105,7 +112,9 @@
     <button id="liftGo" style="width:100%;margin-top:12px">✂️ 1. Lift people from photos</button>
     <div class="hint" id="liftLoad" style="margin-top:6px">The first time, Lift downloads its two small people-finding models (about 9 MB).</div>
 
-    <label style="margin-top:16px"><b style="color:var(--text)">2. Pictures for the new image</b> <span class="hint">(from Lift, or add your own; tap one to leave it out)</span></label>
+    <label style="margin-top:16px"><b style="color:var(--text)">2. Pictures for the new image</b> <span class="hint">(from Lift, or add your own; tap to tick or untick)</span></label>
+    <div class="row hidden" id="cutTools"><span class="hint" id="cutCount"></span>
+      <button data-all="on" style="flex:none;padding:6px 12px">Tick all</button><button data-all="off" style="flex:none;padding:6px 12px">Untick all</button></div>
     <div id="cutPics" class="pics"></div>
     <label class="add" id="cutAdd">＋ Add pictures or cut-outs you already have<input id="cutFile" type="file" accept="image/*" multiple hidden></label>
     <label for="liftPrompt">The new picture</label>
@@ -261,38 +270,73 @@ async function toRef(file) {
   }
   return { src: c.toDataURL(alpha ? 'image/png' : 'image/jpeg', 0.92), w: c.width, h: c.height, on: true };
 }
+// Pictures stay on the page ticked or unticked; only ticked ones go to Seedream
+// (10 at most, Atlas's limit). In Edit the first ticked one is the one edited.
 const lists = { edit: [], cut: [] };
+const MAX_KEEP = 30, MAX_ON = 10;
+const onCount = name => lists[name].filter(p => p.on).length;
+function addRefs(name, refs, front) {
+  const room = MAX_KEEP - lists[name].length;
+  if (refs.length > room) setStatus(`Only ${room} more fit (${MAX_KEEP} at most); the rest were left out.`, true);
+  refs = refs.slice(0, Math.max(0, room));
+  // New pictures come in ticked while there's room for them; later ones come in unticked
+  let free = MAX_ON - onCount(name);
+  for (const p of refs) { p.on = p.on !== false && free > 0; if (p.on) free--; }
+  if (front) lists[name].unshift(...refs); else lists[name].push(...refs);
+  // Keep at most 10 ticked: untick from the end
+  for (let i = lists[name].length - 1, n = onCount(name); i >= 0 && n > MAX_ON; i--) if (lists[name][i].on) { lists[name][i].on = false; n--; }
+  drawPics(name);
+}
 function drawPics(name) {
   const el = $(name + 'Pics'), L = lists[name];
-  el.innerHTML = L.map((p, i) => `<div class="${p.on ? '' : 'off'}" data-i="${i}"><img src="${esc(p.src)}" alt="">` +
-    `<span>${name === 'edit' ? (i ? 'ref ' + (i + 1) : '1 · edit') : i + 1}</span><button class="x" data-x="${i}">✕</button></div>`).join('');
-  $(name + 'Add').classList.toggle('hidden', L.length >= 10);
+  let k = 0;
+  el.innerHTML = L.map((p, i) => {
+    const tag = !p.on ? 'not used' : (++k, name === 'edit' ? (k === 1 ? '1 · edit' : 'ref ' + k) : String(k));
+    return `<div class="${p.on ? '' : 'off'}" data-i="${i}"><img src="${esc(p.src)}" alt="">` +
+      `<b class="tick${p.on ? ' on' : ''}" aria-label="${p.on ? 'Used' : 'Not used'}">${p.on ? '✓' : ''}</b>` +
+      `<span>${tag}</span><button class="x" data-x="${i}" aria-label="Remove">✕</button></div>`;
+  }).join('');
+  $(name + 'Add').classList.toggle('hidden', L.length >= MAX_KEEP);
+  const tools = $(name + 'Tools');
+  if (tools) {
+    tools.classList.toggle('hidden', L.length < 2);
+    $(name + 'Count').textContent = `${onCount(name)} of ${L.length} ticked`;
+  }
   updateHint();
 }
 function wirePics(name) {
   $(name + 'File').onchange = async e => {
     const files = [...e.target.files]; e.target.value = '';
-    const room = 10 - lists[name].length;
-    if (files.length > room) setStatus(`Only ${room} more fit (10 at most); the rest were left out.`, true);
-    for (const f of files.slice(0, room)) {
-      try { lists[name].push(await toRef(f)); } catch (err) { setStatus(err.message, true); }
+    const refs = [];
+    for (const f of files.slice(0, MAX_KEEP)) {
+      try { refs.push(await toRef(f)); } catch (err) { setStatus(err.message, true); }
     }
-    drawPics(name);
+    addRefs(name, refs);
   };
   $(name + 'Pics').onclick = e => {
     const x = e.target.closest('[data-x]'), d = e.target.closest('[data-i]');
     if (x) { lists[name].splice(+x.dataset.x, 1); return drawPics(name); }
-    if (d && name === 'cut') { const p = lists.cut[+d.dataset.i]; p.on = !p.on; drawPics(name); }
+    if (!d) return;
+    const p = lists[name][+d.dataset.i];
+    if (!p.on && onCount(name) >= MAX_ON) return setStatus(`Seedream takes ${MAX_ON} pictures at most. Untick one first.`, true);
+    p.on = !p.on; drawPics(name);
+  };
+  const tools = $(name + 'Tools');
+  if (tools) tools.onclick = e => {
+    const b = e.target.closest('[data-all]'); if (!b) return;
+    let n = 0;
+    for (const p of lists[name]) p.on = b.dataset.all === 'on' && n++ < MAX_ON;
+    if (b.dataset.all === 'on' && lists[name].length > MAX_ON) setStatus(`Ticked the first ${MAX_ON}; Seedream takes ${MAX_ON} at most.`);
+    drawPics(name);
   };
 }
 ['edit', 'cut'].forEach(wirePics);
 
 // Paste or drop photos onto the page (computer)
 const addFiles = async files => {
-  const name = mode === 'edit' ? 'edit' : 'cut';
-  for (const f of [...files].filter(f => f.type.startsWith('image/')).slice(0, 10 - lists[name].length))
-    lists[name].push(await toRef(f));
-  drawPics(name);
+  const name = mode === 'edit' ? 'edit' : 'cut', refs = [];
+  for (const f of [...files].filter(f => f.type.startsWith('image/')).slice(0, MAX_KEEP)) refs.push(await toRef(f));
+  addRefs(name, refs);
 };
 document.addEventListener('dragover', e => e.preventDefault());
 // ✂️ Lift takes its own drops and pastes while it's open
@@ -362,10 +406,11 @@ function fixFormat(changed) {
 }
 $('liftSticker').onchange = () => { if ($('liftSticker').checked) { $('bg').value = 'transparent'; fixFormat('bg'); } updateHint(); };
 function updateHint() {
-  const refs = mode === 'edit' ? lists.edit : lists.cut.filter(p => p.on);
+  const refs = (mode === 'edit' ? lists.edit : lists.cut).filter(p => p.on);
   const n = +$('count').value;
   $('costHint').textContent = refs.length
     ? `${refs.length} picture${refs.length > 1 ? 's' : ''} in → ${n} paid Seedream 5.5 image${n > 1 ? 's' : ''} at ${pickSize(refs[0]).replace('*', '×')}.`
+    : lists[mode === 'edit' ? 'edit' : 'cut'].length ? 'Tick at least one picture to use.'
     : mode === 'edit' ? 'Add a photo to start.' : 'Lift people (step 1) or add pictures to make a new one.';
 }
 
@@ -405,8 +450,7 @@ $('liftGo').onclick = async () => {
       useHint: '"Use as the photo" makes it picture 1 for the new image; "Add as extra photo" adds it beside it.',
       onUse: async (blob, as) => {
         const p = await blobToRef(blob, 'lift.jpg');
-        if (as === 'more') lists.cut.push(p); else lists.cut.unshift(p);
-        lists.cut.splice(10); drawPics('cut'); setMode('lift');
+        setMode('lift'); addRefs('cut', [p], as !== 'more');
         setStatus('Your lifted picture is in step 2. Describe the new picture and tap Create.');
         $('liftPrompt').focus();
       },
@@ -417,9 +461,9 @@ $('liftGo').onclick = async () => {
 
 // ---- Generate ---------------------------------------------------------------
 $('go').onclick = async () => {
-  const refs = mode === 'edit' ? lists.edit : lists.cut.filter(p => p.on);
+  const refs = (mode === 'edit' ? lists.edit : lists.cut).filter(p => p.on);
   const prompt = (mode === 'edit' ? $('editPrompt') : $('liftPrompt')).value.trim();
-  if (!refs.length) return setStatus(mode === 'edit' ? 'Add a photo first.' : 'Lift people (step 1) or add a picture first.', true);
+  if (!refs.length) return setStatus(lists[mode === 'edit' ? 'edit' : 'cut'].length ? 'Tick at least one picture to use.' : mode === 'edit' ? 'Add a photo first.' : 'Lift people (step 1) or add a picture first.', true);
   if (!prompt) return setStatus(mode === 'edit' ? 'Say what to change.' : 'Describe the new picture.', true);
   if (!store.get('key')) { $('keyForm').classList.remove('hidden'); return setStatus('Add your Atlas Cloud key at the top first.', true); }
   fixFormat('bg');
@@ -459,8 +503,11 @@ function addResult(url, prompt, size) {
     const b = e.target.closest('[data-a]'); if (!b) return;
     const [w, h] = size.split('*').map(Number), p = { src: url, w, h, on: true };
     setMode('edit');
-    if (b.dataset.a === 'again') lists.edit.unshift(p); else lists.edit.push(p);
-    lists.edit.splice(10); drawPics('edit');
+    if (b.dataset.a === 'again') {
+      // The result becomes picture 1: ticked and first; untick the last one if 10 were ticked
+      if (onCount('edit') >= MAX_ON) { const last = lists.edit.filter(q => q.on).pop(); last.on = false; }
+    }
+    addRefs('edit', [p], b.dataset.a === 'again');
     setStatus(b.dataset.a === 'again' ? 'The result is now picture 1. Say what to change next.' : 'Added as a reference picture.');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };

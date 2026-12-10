@@ -1979,7 +1979,7 @@ el.bgFile.addEventListener('change', async () => {
   el.bgFile.value = '';
   if (!f) return;
   try {
-    const img = await decodeImage(f);
+    const img = await decodeImage(opts.readable ? await opts.readable(f) : f);   // HEIC, as in openFile
     const iw = img.width || img.naturalWidth;
     const ih = img.height || img.naturalHeight;
     const k = Math.min(1, 4096 / Math.max(iw, ih));

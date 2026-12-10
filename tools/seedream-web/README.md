@@ -20,6 +20,25 @@ Seedream doesn't follow the input's shape by itself), JPEG, background Auto, 1 v
 Photos are scaled to 2560 px on the long side before sending; pictures with transparency
 stay PNG. Your choices, prompts and the last 24 results are remembered in the browser.
 
+## iPhone photos (HEIC)
+
+HEIC and HEIF photos can be added like any other picture: picked, dropped or pasted, in
+Edit and in ✂️ Lift. Safari opens them by itself. Chrome, Edge and Firefox don't, so
+there the page converts the photo on the device with libheif (the `heic-to` build),
+which it downloads the first time such a photo is added (about 3 MB, from jsdelivr, or
+unpkg if that fails). The photo is not sent anywhere for the conversion. The download
+is one fixed version and the browser checks it against a hash before running it,
+because the page holds your Atlas key.
+
+## When it can't connect
+
+A request that gets no answer looks the same to a web page whatever the cause, so the
+page checks before it says why: the device is offline, the upload dropped (with its
+size), or the device can't reach Atlas at all (a VPN or ad blocker is the usual cause).
+While a picture is being made, a check that gets no answer is tried again, 20 times in
+a row, so leaving the page for a moment or a short loss of signal doesn't lose the
+picture. The request that starts a job is never sent twice, so nothing is charged twice.
+
 ## Your Atlas key
 
 You paste it at the top of the page. It's kept only in that browser's localStorage and
@@ -39,11 +58,11 @@ An HTML file opened from the iPhone Files app doesn't run its scripts, so the pa
 an address:
 
 1. **GitHub Pages or any static host:** put `seedream-edit.html` there as `index.html`.
-   It calls `api.atlascloud.ai` directly. If Atlas refuses calls from web pages, the page
-   says "the browser couldn't reach Atlas Cloud"; then use the worker, or deploy it and
-   put its address under *Relay*.
+   It calls `api.atlascloud.ai` directly. Atlas allows that (checked 10 Dec 2026, for a
+   hosted page and for the file opened from disk), so no relay is needed for it.
 2. **Cloudflare Worker (free):** serves the page *and* relays its Atlas calls from the
-   same address, so Atlas can't refuse them.
+   same address. Only needed on a network that can't reach Atlas directly; its address
+   can also go under *Relay* on a page hosted elsewhere.
    1. dash.cloudflare.com → Workers & Pages → Create → Create Worker → name it
       (e.g. `seedream`) → Deploy.
    2. Edit code → replace everything with the contents of `worker.js` → Deploy.

@@ -81,7 +81,7 @@
   <details style="margin-top:8px"><summary>Relay (only if the browser can't reach Atlas)</summary>
     <label for="relayIn">Relay address, e.g. https://seedream-relay.yourname.workers.dev</label>
     <input id="relayIn" type="url" autocomplete="off" spellcheck="false" placeholder="Empty = call Atlas Cloud directly">
-    <div class="hint" id="relayHint" style="margin-top:6px">Leave empty to call api.atlascloud.ai straight from the page. If you see "the browser couldn't reach Atlas", deploy worker.js from this folder (see README) and put its address here.</div>
+    <div class="hint" id="relayHint" style="margin-top:6px">Leave empty: the page calls api.atlascloud.ai itself, which Atlas allows (checked 10 Dec 2026). A relay is only for a network that can't reach Atlas directly: deploy worker.js from this folder (see README) and put its address here.</div>
   </details>
 </div>
 
@@ -98,7 +98,7 @@
       <button data-all="on" style="flex:none;padding:6px 12px">Tick all</button><button data-all="off" style="flex:none;padding:6px 12px">Untick all</button></div>
     <div id="editPics" class="pics"></div>
     <div class="hint">Tap a photo to tick or untick it. Only ticked ones are sent (10 at most); the first ticked one is edited.</div>
-    <label class="add" id="editAdd" style="margin-top:8px">＋ Add photos<input id="editFile" type="file" accept="image/*" multiple hidden></label>
+    <label class="add" id="editAdd" style="margin-top:8px">＋ Add photos<input id="editFile" type="file" accept="image/*,.heic,.heif" multiple hidden></label>
     <label for="editPrompt">What to change</label>
     <textarea id="editPrompt" placeholder="e.g. make it golden hour, warm light, keep the people exactly as they are"></textarea>
     <div class="chips" id="editChips"></div>
@@ -114,7 +114,7 @@
     <div class="row hidden" id="cutTools"><span class="hint" id="cutCount"></span>
       <button data-all="on" style="flex:none;padding:6px 12px">Tick all</button><button data-all="off" style="flex:none;padding:6px 12px">Untick all</button></div>
     <div id="cutPics" class="pics"></div>
-    <label class="add" id="cutAdd">＋ Add pictures or cut-outs you already have<input id="cutFile" type="file" accept="image/*" multiple hidden></label>
+    <label class="add" id="cutAdd">＋ Add pictures or cut-outs you already have<input id="cutFile" type="file" accept="image/*,.heic,.heif" multiple hidden></label>
     <label for="liftPrompt">The new picture</label>
     <textarea id="liftPrompt" placeholder="e.g. put them together on a beach at sunset, natural light, keep their faces and clothes exactly the same"></textarea>
     <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="liftSticker" style="width:22px;height:22px">Transparent background (stickers)</label>
@@ -190,22 +190,43 @@ function find(obj, keys) {
   }
   return null;
 }
-async function atlas(method, path, body) {
+// Can this device reach Atlas (or the relay) at all? Any answer counts, "no key" included.
+// A plain GET with no key: nothing of yours is sent.
+async function reachable() {
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), 8000);
+  try { await fetch(base() + '/api/v1/model/prediction/ping', { cache: 'no-store', signal: stop.signal }); return true; }
+  catch (e) { return false; }
+  finally { clearTimeout(t); }
+}
+// A request that got no answer at all. fetch gives the same TypeError for every cause, so
+// look for the cause before blaming one. (Atlas does take calls from web pages: checked
+// 10 Dec 2026 from a hosted page and from a file opened on a computer.)
+async function whyNoAnswer(sent) {
+  if (navigator.onLine === false) return 'This device is offline. Reconnect, then try again.';
+  if (await reachable()) return sent
+    ? `The connection dropped while sending the pictures (${(sent.length / 1e6).toFixed(1)} MB). Try again and keep this page open and on screen until it finishes. If it keeps happening, use fewer or smaller pictures.`
+    : 'The connection dropped for a moment. Try again.';
+  return base() === DIRECT
+    ? "This device can't reach Atlas Cloud right now. Check the connection and turn off any VPN or ad blocker, then try again. If it still fails with those off, try the relay (under Relay, at the top)."
+    : "This device can't reach the relay at " + base() + '. Check the address and that the relay is deployed.';
+}
+// quiet: don't look for the cause of a dropped request (runJob's checks just try again)
+async function atlas(method, path, body, quiet) {
   const key = store.get('key');
   if (!key) throw new Error('Add your Atlas Cloud key at the top first.');
+  const sent = body ? JSON.stringify(body) : undefined;
+  // A check that hangs is cut off after 30 s; an upload gets as long as it needs
+  const stop = body ? null : new AbortController(), timer = stop && setTimeout(() => stop.abort(), 30000);
   let r;
   try {
     r = await fetch(base() + path, {
       method, headers: { Authorization: 'Bearer ' + key, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
+      body: sent, signal: stop ? stop.signal : undefined,
     });
   } catch (e) {
-    // fetch throws TypeError for blocked cross-site calls (CORS) and network drops alike
-    const err = new Error(base() === DIRECT
-      ? "The browser couldn't reach Atlas Cloud. If you're online, Atlas is refusing calls from web pages: set up the relay (README) and put its address under Relay."
-      : "The browser couldn't reach the relay at " + base() + ". Check the address and that the relay is deployed.");
+    const err = new Error(quiet ? 'No answer.' : await whyNoAnswer(sent));
     err.network = true; throw err;
-  }
+  } finally { clearTimeout(timer); }
   const text = await r.text();
   let j; try { j = JSON.parse(text); } catch (e) { j = { message: text.slice(0, 300) }; }
   if (!r.ok || (typeof j.code === 'number' && j.code >= 400)) {
@@ -215,18 +236,25 @@ async function atlas(method, path, body) {
   }
   return j;
 }
+const MAX_DROPS = 20;
 async function runJob(body, onTick) {
   const sub = await atlas('POST', '/api/v1/model/generateImage', body);
   const id = find(sub.data || sub, ['id', 'prediction_id', 'request_id']);
   if (!id) throw new Error('Atlas gave no job id: ' + JSON.stringify(sub).slice(0, 300));
   const t0 = Date.now();
+  let drops = 0;
   for (;;) {
     await new Promise(r => setTimeout(r, 2000));
     let res;
-    try { res = await atlas('GET', '/api/v1/model/prediction/' + encodeURIComponent(id)); }
+    try { res = await atlas('GET', '/api/v1/model/prediction/' + encodeURIComponent(id), null, true); drops = 0; }
     catch (e) {
       // A brand-new job can be "not found" for a few seconds
       if (e.status === 404 && Date.now() - t0 < 60000) continue;
+      // A check that got no answer is not a failed job: Atlas is still making the picture.
+      // (A phone drops the connection when the page is left or the screen locks.) Keep
+      // asking: 20 tries in a row, counted only while the page runs.
+      if (e.network && ++drops <= MAX_DROPS) { onTick && onTick('reconnecting', Math.round((Date.now() - t0) / 1000)); continue; }
+      if (e.network) throw new Error(`Lost the connection to Atlas while waiting for the picture, and it didn't come back. Check the connection (and any VPN) before trying again. The picture may still have been made and charged: job ${id}.`);
       throw e;
     }
     const d = res.data || res;
@@ -248,21 +276,87 @@ async function runJob(body, onTick) {
 
 // ---- Pictures: phone photos become data URIs Atlas accepts --------------------
 // Long side capped at 2560 px so 10 phone photos stay a sensible upload; JPEG
-// unless the picture has transparency (cut-outs keep their alpha as PNG).
+// unless the picture has transparency (cut-outs keep their alpha as PNG; so does
+// anything else that isn't a JPEG to begin with).
 const MAX_SIDE = 2560;
-async function toRef(file) {
+// iPhone photos (HEIC / HEIF). Safari opens them by itself. Chrome, Edge and Firefox
+// don't, so there the photo is converted on this device by libheif (the heic-to build
+// of it), which is downloaded the first time such a photo is added (about 3 MB). The
+// photo is not sent anywhere for this. The download is one fixed version, checked
+// against its hash before it runs, because this page holds your Atlas key.
+const HEIC_FILE = 'heic-to@1.6.7/dist/iife/heic-to.js';
+const HEIC_HASH = 'sha384-f0j56i/85T2+bZ9Y5sSaw7lvxHImEr3LuncAm2tNkfvJdhfcNBPj7ES//QWvXCYC';
+const HEIC_FROM = ['https://cdn.jsdelivr.net/npm/', 'https://unpkg.com/'];
+const HEIC_BRANDS = ['heic', 'heix', 'heim', 'heis', 'hevc', 'hevx', 'hevm', 'hevs', 'mif1', 'msf1'];
+const heicName = f => /hei[cf]/i.test(f.type || '') || /\.(heic|heif|hif)$/i.test(f.name || '');
+async function isHeic(file) {
+  if (heicName(file)) return true;
+  // No telling name or type (pasted, renamed): the file says what it is in its first bytes
+  try {
+    const head = String.fromCharCode(...new Uint8Array(await file.slice(0, 12).arrayBuffer()));
+    return head.slice(4, 8) === 'ftyp' && HEIC_BRANDS.includes(head.slice(8, 12));
+  } catch (e) { return false; }
+}
+let heicLib = null;
+function loadHeic() {
+  if (!heicLib) heicLib = (async () => {
+    for (const from of HEIC_FROM) {
+      const ok = await new Promise(done => {
+        const el = document.createElement('script');
+        el.src = from + HEIC_FILE; el.integrity = HEIC_HASH; el.crossOrigin = 'anonymous';
+        el.onload = () => done(true); el.onerror = () => { el.remove(); done(false); };
+        document.head.append(el);
+      });
+      if (ok && typeof window.HeicTo === 'function') return window.HeicTo;
+    }
+    heicLib = null;   // the next photo tries the download again
+    throw new Error("Couldn't download the converter for iPhone photos (HEIC). Check the connection and add the photo again.");
+  })();
+  return heicLib;
+}
+// What the browser opens by itself: a bitmap or an <img>, or null. Call close() on it
+// once it has been drawn.
+async function openNative(file) {
   const bmp = await createImageBitmap(file).catch(() => null);
-  let img = bmp;
-  if (!img) {
-    img = new Image(); img.src = URL.createObjectURL(file);
-    await img.decode().catch(() => { throw new Error(`Couldn't read ${file.name}.`); });
-  }
+  if (bmp) return bmp;
+  const img = new Image(), url = URL.createObjectURL(file);
+  img.close = () => URL.revokeObjectURL(url);
+  img.src = url;
+  try { await img.decode(); return img; } catch (e) { img.close(); return null; }
+}
+const picName = file => file.name || 'that picture';
+async function convertHeic(file, type) {
+  setStatus(`Converting ${picName(file)} (HEIC photo)…`);
+  const heicTo = await loadHeic();
+  try { return await heicTo(type === 'bitmap' ? { blob: file, type } : { blob: file, type, quality: 0.95 }); }
+  catch (e) { throw new Error(`Couldn't convert ${picName(file)}: this HEIC file is damaged or of a kind the converter doesn't know.`); }
+}
+async function openPicture(file) {
+  const img = await openNative(file);
+  if (img) return img;
+  if (!(await isHeic(file))) throw new Error(`Couldn't read ${picName(file)}. Use a JPEG, PNG, WebP or HEIC picture.`);
+  return convertHeic(file, 'bitmap');
+}
+// For ✂️ Lift, which opens photos itself: an iPhone photo this browser can't open comes
+// back as a JPEG; anything else comes back as it is
+async function readable(file) {
+  if (!(await isHeic(file))) return file;
+  const mine = await openNative(file);
+  if (mine) { mine.close(); return file; }
+  try {
+    const jpg = await convertHeic(file, 'image/jpeg');
+    return new File([jpg], (file.name || 'photo').replace(/\.[^.]*$/, '') + '.jpg', { type: 'image/jpeg' });
+  } finally { setStatus(''); }
+}
+async function toRef(file) {
+  const img = await openPicture(file);
   const w0 = img.width, h0 = img.height, s = Math.min(1, MAX_SIDE / Math.max(w0, h0));
   const c = document.createElement('canvas');
   c.width = Math.round(w0 * s); c.height = Math.round(h0 * s);
   const g = c.getContext('2d'); g.drawImage(img, 0, 0, c.width, c.height);
+  if (img.close) img.close();
   let alpha = false;
-  if (/png|webp|gif/i.test(file.type)) {
+  if (!/^image\/jpe?g$/i.test(file.type || '')) {
     const px = g.getImageData(0, 0, c.width, c.height).data;
     for (let i = 3; i < px.length; i += 16) if (px[i] < 250) { alpha = true; break; }
   }
@@ -303,14 +397,7 @@ function drawPics(name) {
   updateHint();
 }
 function wirePics(name) {
-  $(name + 'File').onchange = async e => {
-    const files = [...e.target.files]; e.target.value = '';
-    const refs = [];
-    for (const f of files.slice(0, MAX_KEEP)) {
-      try { refs.push(await toRef(f)); } catch (err) { setStatus(err.message, true); }
-    }
-    addRefs(name, refs);
-  };
+  $(name + 'File').onchange = e => { const files = [...e.target.files]; e.target.value = ''; addFilesTo(name, files); };
   $(name + 'Pics').onclick = e => {
     const x = e.target.closest('[data-x]'), d = e.target.closest('[data-i]');
     if (x) { lists[name].splice(+x.dataset.x, 1); return drawPics(name); }
@@ -330,12 +417,20 @@ function wirePics(name) {
 }
 ['edit', 'cut'].forEach(wirePics);
 
-// Paste or drop photos onto the page (computer)
-const addFiles = async files => {
-  const name = mode === 'edit' ? 'edit' : 'cut', refs = [];
-  for (const f of [...files].filter(f => f.type.startsWith('image/')).slice(0, MAX_KEEP)) refs.push(await toRef(f));
+// Picked, dropped or pasted files become pictures in a list. One that can't be read is
+// named; the others still come in.
+async function addFilesTo(name, files) {
+  const refs = [], bad = [];
+  setStatus('');
+  for (const f of files.slice(0, MAX_KEEP)) {
+    try { refs.push(await toRef(f)); } catch (err) { bad.push(err.message); }
+  }
+  if (!bad.length && $('status').textContent.startsWith('Converting ')) setStatus('');
   addRefs(name, refs);
-};
+  if (bad.length) setStatus(bad.join('\n'), true);
+}
+// Paste or drop photos onto the page (computer)
+const addFiles = files => addFilesTo(mode === 'edit' ? 'edit' : 'cut', [...files].filter(f => (f.type || '').startsWith('image/') || heicName(f)));
 document.addEventListener('dragover', e => e.preventDefault());
 // ✂️ Lift takes its own drops and pastes while it's open
 const liftOpen = () => { const s = document.getElementById('lf-sheet'); return !!s && !s.hidden; };
@@ -443,7 +538,7 @@ $('liftGo').onclick = async () => {
     const lift = await loadLift();
     setStatus('');
     lift.openLift({
-      noVm: true, photo: null, photoKey: 0,
+      noVm: true, photo: null, photoKey: 0, readable,
       turn: store.get('key') ? liftTurn : null,
       useHint: '"Use as the photo" makes it picture 1 for the new image; "Add as extra photo" adds it beside it.',
       onUse: async (blob, as) => {

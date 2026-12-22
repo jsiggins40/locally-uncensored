@@ -36,8 +36,9 @@
 set -euo pipefail
 # The chat page runs in a tmux session called "chat" (chat-start replaces it):
 # if this installer itself was started in one with that name, rename ours first
-if [ -n "${TMUX:-}" ] && [ "$(tmux display-message -p '#S' 2>/dev/null)" = chat ]; then
-  tmux rename-session chat-install 2>/dev/null || true
+# (not to a name starting with "chat": tmux takes "chat" to mean any name starting with it)
+if [ -n "${TMUX:-}" ]; then
+  case "$(tmux display-message -p '#S' 2>/dev/null)" in chat*) tmux rename-session rv6m-install 2>/dev/null || true ;; esac
 fi
 WANT="${CHAT_MODELS:-qwen}"
 WANT="${WANT//[+,]/ }"   # glm+qwen or glm,qwen: no quotes to type on a phone keyboard
@@ -366,6 +367,23 @@ SRC_RAW="https://raw.githubusercontent.com/jsiggins40/locally-uncensored/rv6-mob
 curl -fsSL "$SRC_RAW/chat-guard.py" -o "$HOME/.local/bin/chat-guard.py.new" && mv "$HOME/.local/bin/chat-guard.py.new" "$HOME/.local/bin/chat-guard.py" \
   || { rm -f "$HOME/.local/bin/chat-guard.py.new"; echo "   (couldn't get the chat guard; the chat works without it, but long chats can overflow)"; }
 
+# ------------------------------------------------------------- chat-restart
+# The one word to type when the chat acts up: it stops everything, waits until the old
+# model has let go of the GPU, starts it all again and waits until it answers
+# (chat-restart.sh). Chats, the login and the settings are kept.
+if curl -fsSL "$SRC_RAW/chat-restart.sh" -o "$HOME/.local/bin/chat-restart.new" && bash -n "$HOME/.local/bin/chat-restart.new"; then
+  chmod +x "$HOME/.local/bin/chat-restart.new"; mv "$HOME/.local/bin/chat-restart.new" "$HOME/.local/bin/chat-restart"
+else
+  rm -f "$HOME/.local/bin/chat-restart.new"
+  # Couldn't get it: the word still works, as plain chat-start (which also restarts everything)
+  if [ ! -x "$HOME/.local/bin/chat-restart" ]; then
+    printf '#!/usr/bin/env bash\nexec "$HOME/.local/bin/chat-start" "$@"\n' > "$HOME/.local/bin/chat-restart"
+    chmod +x "$HOME/.local/bin/chat-restart"
+  fi
+fi
+# /usr/local/bin is on every shell's path, so the bare word works in any window
+sudo -n ln -sf "$HOME/.local/bin/chat-restart" /usr/local/bin/chat-restart 2>/dev/null || true
+
 # ------------------------------------------------------------- Open WebUI
 # CHAT_PAGE=off: only the model on this machine, for a chat page that lives somewhere
 # else (laptop-chat.ps1 puts it on a Windows laptop that is always on)
@@ -516,6 +534,6 @@ if has glm; then echo " Model: $(. "$LLM/glm-chat.env" 2>/dev/null; echo "$ALIAS
 else echo " Model: qwen3.8-27b-uncensored (tap the paperclip to show it a photo)."; fi
 [ -x "$HOME/.local/bin/qwen2-start" ] && echo " Second model: qwen3.8-27b-uncensored. Pick it in the model menu at the top of a chat for photos (GLM reads text only)."
 [ "$DEVICE" = cpu ] && echo " Running on the CPU: replies come at a few words a second."
-echo " After a VM restart, run: chat-start"
+echo " If the chat acts up, or after a VM restart, type: chat-restart"
 echo "=============================================================="
 [ "$ok" = 1 ] || echo "NOTE: a model above could not be downloaded; see the COULD NOT GET line."

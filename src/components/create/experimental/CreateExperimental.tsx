@@ -150,7 +150,9 @@ function CreateExperimentalInner() {
   useEffect(() => { setShownId(null) }, [intent])
 
   const displayed = shownId ? gallery.find((g) => g.id === shownId) : undefined
-  const banner = error ?? modelLoadError
+  // modelLoadError is the local engine's own report ("ComfyUI is not running").
+  // The Seedream lane never touches the local engine, so it stays quiet there.
+  const banner = error ?? (backend === 'byteplus' ? null : modelLoadError)
 
   // "Edit with mask" on a finished image force-sets the 'edit' intent. On the
   // MLX Mac that lane does not exist (no ComfyUI inpaint nodes, and MLX
@@ -173,7 +175,9 @@ function CreateExperimentalInner() {
     useCreateStore.getState().setIntent('edit')
     try {
       useCreateStore.getState().setSource(await adoptResult(item))
-      setMaskOpen(true)
+      // Seedream edits by instruction and is never sent a mask, so on that
+      // backend the result just becomes the source and the prompt takes over.
+      if (useCreateStore.getState().backend !== 'byteplus') setMaskOpen(true)
     } catch (err) {
       setError(`Could not load the result for editing: ${err instanceof Error ? err.message : String(err)}`)
     }
@@ -204,9 +208,9 @@ function CreateExperimentalInner() {
             exit={{ height: 0, opacity: 0 }}
             className="overflow-hidden shrink-0"
           >
-            <div className="flex items-center gap-2 px-4 py-2 bg-red-500/10 border-b border-red-500/20 text-red-200 t-body">
-              <AlertTriangle size={14} className="shrink-0" />
-              <span className="flex-1 min-w-0 truncate">{banner}</span>
+            <div className="flex items-start gap-2 px-4 py-2 bg-red-500/10 border-b border-red-500/20 text-red-200 t-body">
+              <AlertTriangle size={14} className="shrink-0 mt-[3px]" />
+              <span className="flex-1 min-w-0 line-clamp-3" title={banner}>{banner}</span>
               {error && (
                 <button onClick={() => setError(null)} className="shrink-0 text-red-300/70 hover:text-red-100" title="Dismiss">
                   <X size={14} />

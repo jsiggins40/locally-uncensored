@@ -5,6 +5,7 @@ import { useUIStore } from '../../../stores/uiStore'
 import { Select, type SelectOption } from '../ui/Select'
 import { TYPE_BADGE } from './badges'
 import { resolveLocalOpPick, videoLaneModels } from '../../../api/comfyui'
+import { ByteplusModelChip } from './ByteplusControls'
 
 const CLOUD_BADGE = { label: 'Cloud', color: 'bg-violet-500/15 text-violet-500 dark:text-violet-200' }
 
@@ -19,6 +20,7 @@ const TEASER_ROWS = 4
 // (server-driven via cloudCatalogStore) and writes the cloud model slugs.
 export function ModelChip() {
   const backend = useCreateStore((s) => s.backend)
+  if (backend === 'byteplus') return <ByteplusModelChip />
   return backend === 'cloud' ? <CloudModelChip /> : <LocalModelChip />
 }
 

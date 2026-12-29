@@ -147,3 +147,26 @@ describe('intent gating on a local MLX Mac (no ComfyUI)', () => {
     }
   })
 })
+
+// The bring-your-own-key BytePlus Seedream lane makes and edits images and
+// nothing else. The other tabs are hidden, not locked: a lock there opens an LU
+// Cloud teaser, which has nothing to do with the backend in use.
+describe('the Seedream (bring your own key) backend', () => {
+  it('shows exactly Image and Edit, on any host', () => {
+    for (const mlxHost of [false, true]) {
+      expect(visibleIntents('byteplus', mlxHost).map((m) => m.id)).toEqual(['image', 'edit'])
+    }
+  })
+
+  it('locks nothing', () => {
+    for (const mlxHost of [false, true]) {
+      for (const meta of INTENTS) expect(isIntentLocked(meta, 'byteplus', mlxHost), meta.id).toBe(false)
+    }
+  })
+
+  it('Edit is reachable there even on a Mac, where local Edit does not exist', () => {
+    expect(isIntentAvailable('edit', 'local', true)).toBe(false)
+    expect(isIntentAvailable('edit', 'byteplus', true)).toBe(true)
+    expect(isIntentAvailable('video', 'byteplus', false)).toBe(false)
+  })
+})

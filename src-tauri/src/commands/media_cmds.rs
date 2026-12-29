@@ -163,6 +163,16 @@ fn allowed_media_roots() -> Vec<PathBuf> {
     ]
 }
 
+/// Save a base64 image from a hosted bring-your-own-key backend into the
+/// app's own image folder and return its absolute path. The path is what the
+/// gallery keeps (`localPath`) and what `read_media_file` re-reads after a
+/// restart, so it lands inside `allowed_media_roots()` by construction.
+#[tauri::command]
+pub fn save_hosted_image(b64: String, ext: Option<String>) -> Result<String, String> {
+    crate::commands::mlx::write_hosted_image(&b64, ext.as_deref())
+        .map(|p| p.to_string_lossy().to_string())
+}
+
 /// Read a file from one of the app's own media output directories and
 /// return its bytes as base64, so the frontend can turn it into a
 /// `Blob`/`URL.createObjectURL` blob: URL for `<video>` playback and

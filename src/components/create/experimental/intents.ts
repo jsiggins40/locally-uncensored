@@ -3,7 +3,7 @@ import {
   UserRound, Mic, Music, FastForward, PersonStanding,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import type { CreateBackend, CreateIntent } from '../../../stores/createStore'
+import { BYTEPLUS_INTENTS, type CreateBackend, type CreateIntent } from '../../../stores/createStore'
 
 export interface IntentMeta {
   id: CreateIntent
@@ -190,6 +190,10 @@ const MLX_LOCAL_INTENTS: ReadonlySet<CreateIntent> = new Set<CreateIntent>(['ima
  * MLX case — silently drops the source and returns an unrelated fresh image.
  */
 export function visibleIntents(backend: CreateBackend, mlxHost: boolean): IntentMeta[] {
+  // The bring-your-own-key Seedream lane makes and edits images, nothing else.
+  // The other tabs are hidden rather than locked: a lock here would point at
+  // an LU Cloud teaser, which has nothing to do with the backend in use.
+  if (backend === 'byteplus') return INTENTS.filter((m) => BYTEPLUS_INTENTS.has(m.id))
   if (backend === 'cloud' || !mlxHost) return INTENTS
   return INTENTS.filter((m) => MLX_LOCAL_INTENTS.has(m.id) || m.cloudOnly === true)
 }
@@ -203,7 +207,7 @@ export function visibleIntents(backend: CreateBackend, mlxHost: boolean): Intent
  * have, so the honest state is the cloud teaser, not a working-looking pill.
  */
 export function isIntentLocked(meta: IntentMeta, backend: CreateBackend, mlxHost: boolean): boolean {
-  if (backend === 'cloud') return false
+  if (backend === 'cloud' || backend === 'byteplus') return false
   if (mlxHost) return !MLX_LOCAL_INTENTS.has(meta.id)
   return meta.cloudOnly === true && !meta.hasLocalLane
 }

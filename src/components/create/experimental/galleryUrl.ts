@@ -2,6 +2,7 @@ import { getImageUrl } from '../../../api/comfyui'
 import { refreshResultUrl, resolveResultUrl } from '../../../api/cloud/jobs'
 import { backendCall, fetchLocalhostBytes, isTauri } from '../../../api/backend'
 import { useCreateStore, type GalleryItem } from '../../../stores/createStore'
+import { dataUrlToBlob } from '../../../hooks/useCloudCreate'
 
 /** Resolve a gallery item's display URL. Priority mirrors MediaViewer/Gallery:
  *  remoteUrl (cloud signed URL) → dataUrl (in-memory self-contained fallback)
@@ -154,6 +155,10 @@ export async function proxiedComfyBlobUrl(item: GalleryItem): Promise<string | n
  *  unrecoverable cases into actionable messages. */
 export async function fetchGalleryItemBlob(item: GalleryItem): Promise<Blob> {
   const tryFetch = async (url: string) => {
+    // A result that lives in memory as a data: URL (a fresh Seedream image)
+    // is decoded by hand: the desktop webview's content policy (connect-src)
+    // does not list data:, so fetching one is refused there.
+    if (url.startsWith('data:')) return dataUrlToBlob(url)
     const res = await fetch(url)
     if (!res.ok) throw new Error(`media request failed (${res.status})`)
     return res.blob()

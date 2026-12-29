@@ -47,7 +47,7 @@ export const useCloudNoticeStore = create<CloudNoticeState>()(
  * be a lie there — and never again once dismissed.
  */
 export function shouldShowRetentionNotice(
-  backend: "local" | "cloud",
+  backend: "local" | "cloud" | "byteplus",
   retentionNoticeSeen: boolean,
 ): boolean {
   return backend === "cloud" && !retentionNoticeSeen;

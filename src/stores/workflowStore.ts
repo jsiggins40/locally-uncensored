@@ -451,7 +451,7 @@ export const useWorkflowStore = create<WorkflowState>()(
  * an NSIS update.
  */
 export function shouldShowManagerNotice(
-  backend: 'local' | 'cloud',
+  backend: 'local' | 'cloud' | 'byteplus',
   managerNoticeSeen: boolean,
 ): boolean {
   return backend === 'local' && !managerNoticeSeen

@@ -199,7 +199,7 @@ function MaskEditorInner({ onClose }: { onClose: () => void }) {
     // Cloud sessions may have no ComfyUI to stage into — the cloud path
     // re-uploads from the data url at submit time (filename stays '').
     const filename =
-      useCreateStore.getState().backend === 'cloud'
+      useCreateStore.getState().backend !== 'local'
         ? ''
         : await uploadImage(new File([blob], 'mask.png', { type: 'image/png' }))
     const ref: ImageRef = { filename, url, width: source.width, height: source.height }

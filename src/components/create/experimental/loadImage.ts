@@ -64,7 +64,7 @@ export async function loadImageRef(file: File): Promise<ImageRef> {
     upload = new File([blob], file.name.replace(/\.[^.]+$/, '') + '.png', { type: 'image/png' })
   }
   const backend = useCreateStore.getState().backend
-  const filename = backend === 'cloud' ? '' : await uploadImage(upload)
+  const filename = backend !== 'local' ? '' : await uploadImage(upload)
   return { filename, url, width, height }
 }
 

@@ -92,6 +92,11 @@ export function AppShell() {
   // Composer's per-surface toggle used to.
   useEffect(() => {
     const target = appMode === 'cloud' && cloudAvailable ? 'cloud' : 'local'
+    // The bring-your-own-key Seedream lane is picked on the Create surface
+    // itself. A license probe that flips cloudAvailable must not throw the
+    // user out of it and back onto ComfyUI mid-session; only a real move to
+    // LU Cloud takes over.
+    if (useCreateStore.getState().backend === 'byteplus' && target === 'local') return
     if (useCreateStore.getState().backend !== target) {
       useCreateStore.getState().setBackend(target)
     }

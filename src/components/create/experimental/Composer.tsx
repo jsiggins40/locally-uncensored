@@ -19,6 +19,8 @@ import { subscribeInstallRuns, getInstallRun } from '../../../lib/model-install-
 import { useWorkflowStore, shouldShowManagerNotice } from '../../../stores/workflowStore'
 import { noPromptHint, shouldShowLaneHint } from './laneHint'
 import { ModelChip } from './ModelChip'
+import { ByteplusToggle, ByteplusTierControl } from './ByteplusControls'
+import { useByteplusKey } from '../../../hooks/useByteplusKey'
 import { SpecialControls } from './SpecialIntentControls'
 import { CreditsMeter } from './CreditsMeter'
 import { Button } from '../ui/Button'
@@ -131,7 +133,16 @@ export function Composer({ onOpenAdvanced, onOpenWorkflows }: Props) {
   // The hosted endpoints only honour negative_prompt for a few families —
   // hide the toggle (and the collapsed field) where it would be silently
   // dropped, like the other dead knobs on cloud.
-  const negSupported = backend !== 'cloud' || cloudModelById(runModel)?.negative_prompt === true
+  // Seedream has no negative prompt at all.
+  const negSupported = backend === 'byteplus'
+    ? false
+    : backend !== 'cloud' || cloudModelById(runModel)?.negative_prompt === true
+  // The Seedream lane needs the user's key before a run can start; the Stage
+  // shows the card that collects it.
+  const byteplusKey = useByteplusKey()
+  // Seedream is never sent a mask, so the Edit placeholder must not offer one.
+  const byteplusEdit = backend === 'byteplus' && intent === 'edit'
+  const byteplusReady = backend !== 'byteplus' || byteplusKey.hasKey
   // Per-intent readiness for the 2.5.8 categories (mirrors the submit-time
   // checks of BOTH lanes so the button never invites a doomed run). The
   // local lanes always speak from a portrait (no hosted resync endpoints)
@@ -166,6 +177,7 @@ export function Composer({ onOpenAdvanced, onOpenWorkflows }: Props) {
     (!meta.needsSource || !!source) &&
     specialReady &&
     creditsOk &&
+    byteplusReady &&
     !installing
   const showNoPromptHint = shouldShowLaneHint({ needPrompt, isGenerating, intent, specialReady })
 
@@ -185,7 +197,7 @@ export function Composer({ onOpenAdvanced, onOpenWorkflows }: Props) {
               <PromptField
                 value={prompt}
                 onChange={setPrompt}
-                placeholder={characterUse ? 'Describe the scene for your character…' : meta.placeholder}
+                placeholder={characterUse ? 'Describe the scene for your character…' : byteplusEdit ? 'Describe the change you want, for example “make it night and add rain”…' : meta.placeholder}
                 onSubmit={() => canGenerate && !isGenerating && guardedGenerate()}
               />
             </div>
@@ -264,6 +276,9 @@ export function Composer({ onOpenAdvanced, onOpenWorkflows }: Props) {
                 </div>
               </Tooltip>
             )}
+            {/* Bring your own key: offered on the two tabs Seedream can run,
+                and always while it is active so there is a way back out. */}
+            {(backend === 'byteplus' || intent === 'image' || intent === 'edit') && <ByteplusToggle />}
             {!isUtility && (
               <>
                 <ModelChip />
@@ -329,6 +344,36 @@ function LaneControls() {
   const specialOp = intent === 'lipsync' || intent === 'music' || intent === 'extend' || intent === 'motion'
   const kind: 'image' | 'video' | 'audio' =
     characterUse ? 'image' : intent === 'music' ? 'audio' : meta.isVideo ? 'video' : 'image'
+
+  // ── Seedream (bring your own key): resolution tier + aspect. It has no
+  //    steps and no denoise, so Quality and Edit strength would be dead. ──
+  if (backend === 'byteplus') {
+    return (
+      <div className="flex items-center justify-center gap-3 flex-wrap">
+        <div className="flex items-center gap-2" style={{ transform: 'scale(0.7)', transformOrigin: 'center' }}>
+          <LabeledControl label="Resolution">
+            <ByteplusTierControl layoutId="byteplus-tier-composer" />
+          </LabeledControl>
+          {!meta.needsSource && (
+            <LabeledControl label="Aspect">
+              <Segmented
+                size="sm"
+                layoutId="aspect"
+                value={aspectKey(width, height)}
+                onChange={(k) => { const p = aspectPresets(imageModelType)[k as AspectKey]; setSize(p.w, p.h) }}
+                options={[
+                  { value: '1:1', label: '1:1', icon: Square },
+                  { value: '3:4', label: '3:4' },
+                  { value: '4:3', label: '4:3' },
+                  { value: '16:9', label: '16:9' },
+                ]}
+              />
+            </LabeledControl>
+          )}
+        </div>
+      </div>
+    )
+  }
 
   // ── Image lanes: quality + aspect (+ edit strength) ──
   if (kind === 'image') {

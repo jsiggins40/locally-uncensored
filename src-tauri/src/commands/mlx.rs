@@ -826,6 +826,40 @@ fn write_generated_png(b64: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Persist an image that a hosted bring-your-own-key backend returned as
+/// base64 (BytePlus Seedream today), next to the MLX stills. Same reason the
+/// MLX lane writes its output: createStore strips the in-memory data URL on
+/// persist, so without a file the gallery tile is dead after a restart.
+///
+/// `ext` is taken from a fixed list, never from the caller verbatim, so the
+/// name can only ever be `<prefix>-<stamp>-<pid>.<png|jpg|webp>` inside
+/// images_root. The size cap keeps a runaway caller from filling the disk
+/// through one call.
+pub(crate) fn write_hosted_image(b64: &str, ext: Option<&str>) -> Result<PathBuf, String> {
+    use base64::Engine as _;
+    const MAX_B64_LEN: usize = 96 * 1024 * 1024;
+    if b64.len() > MAX_B64_LEN {
+        return Err("image too large to save".into());
+    }
+    let ext = match ext.map(|e| e.trim().to_ascii_lowercase()).as_deref() {
+        Some("jpg") | Some("jpeg") => "jpg",
+        Some("webp") => "webp",
+        _ => "png",
+    };
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .map_err(|e| format!("decode: {e}"))?;
+    let dir = images_root();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("mkdir {}: {}", dir.display(), os_error::english(&e)))?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let path = dir.join(format!("hosted-{stamp}-{}.{ext}", std::process::id()));
+    std::fs::write(&path, bytes).map_err(|e| format!("write {}: {}", path.display(), os_error::english(&e)))?;
+    Ok(path)
+}
+
 pub fn mlx_start(_state: &AppState, _args: &Value) -> CmdResult {
     if !venv_python().exists() {
         return Err(crate::commands::bad_request(

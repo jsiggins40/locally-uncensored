@@ -7,6 +7,7 @@ import { classifyModel } from '../../../api/comfyui'
 import { nativeHiresFinalSize, type HiresUpscaleMethod } from '../../../api/hires-fix'
 import { isMlxImageHost } from '../../../api/mlx-image'
 import { INTENT_MAP } from './intents'
+import { ByteplusSettings } from './ByteplusControls'
 import { SAMPLERS as SAMPLERS_FALLBACK, SCHEDULERS as SCHEDULERS_FALLBACK } from './badges'
 import { Section } from '../ui/Section'
 import { Slider } from '../ui/Slider'
@@ -27,6 +28,14 @@ const VIDEO_LORA_FAMILIES = new Set(['wan', 'wan22', 'hunyuan', 'ltx', 'mochi', 
 // Sampler/scheduler/LoRA/VAE lists come live from ComfyUI via CreateContext,
 // falling back to the standard node names until they load.
 export function ParamGroups() {
+  // The bring-your-own-key Seedream lane has its own, much shorter, list of
+  // settings. None of the ComfyUI or LU Cloud knobs below reach it.
+  const byteplus = useCreateStore((st) => st.backend) === 'byteplus'
+  if (byteplus) return <ByteplusSettings />
+  return <StandardParamGroups />
+}
+
+function StandardParamGroups() {
   const s = useCreateStore()
   const { samplerList, schedulerList, loraList, vaeList, refreshModelLists } = useCreateExp()
   const meta = INTENT_MAP[s.intent()]

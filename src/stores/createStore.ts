@@ -12,8 +12,14 @@ export type ProgressPhase = 'idle' | 'queued' | 'loading-model' | 'loading-clip'
  * from session/license (a paired Bridge → `local`; a logged-in hosted tier →
  * `cloud`) and never persisted. Orthogonal to `videoBackend` (comfy|mlx), which
  * stays a local-only concern.
+ *
+ * `byteplus` is the bring-your-own-key lane: BytePlus Seedream called with the
+ * user's own ModelArk key. It is neither of the other two. It needs no
+ * ComfyUI and no local model files (so nothing that gates on `local` applies),
+ * and it spends no LU Cloud credits and reads no hosted catalog (so nothing
+ * that gates on `cloud` applies). It runs two intents, see BYTEPLUS_INTENTS.
  */
-export type CreateBackend = 'local' | 'cloud'
+export type CreateBackend = 'local' | 'cloud' | 'byteplus'
 
 /**
  * The redesigned Create page's flat creation intents, derived over
@@ -45,6 +51,11 @@ export type CloudOp = 'character' | 'lipsync' | 'music' | 'extend' | 'motion'
 // the train lane is a real local tab now (it was cloud-first while 2.5.8
 // had no trainer runtime).
 export const LOCAL_LANE_OPS: ReadonlySet<CloudOp> = new Set(['music', 'lipsync', 'extend', 'motion', 'character'])
+
+/** What the BytePlus Seedream lane can run: text to image, and editing a
+ *  source image by instruction. Lives here (lowest layer) for the same reason
+ *  LOCAL_LANE_OPS does: intents.ts and setBackend both derive from it. */
+export const BYTEPLUS_INTENTS: ReadonlySet<CreateIntent> = new Set<CreateIntent>(['image', 'edit'])
 
 /** An audio/video file (or training image) staged in the composer before
  *  upload. `blob` carries the bytes for the cloud upload; `url` is a local
@@ -695,6 +706,18 @@ export const useCreateStore = create<CreateState>()(
       // image-to-video node).
       setBackend: (backend) =>
         set((s) => {
+          if (backend === 'byteplus') {
+            // Seedream runs Image and Edit only. Arriving from any other tab
+            // lands on Image, so the surface never shows a tab this lane
+            // cannot run. A painted mask is dropped: Seedream edits by
+            // instruction and would never receive it.
+            if (BYTEPLUS_INTENTS.has(deriveIntent(s))) return { backend, mask: null, error: null }
+            return {
+              backend, removebg: false, utilityOp: null, cloudOp: null, error: null,
+              mode: 'image' as const, imageSubMode: 'text2img' as const,
+              source: null, mask: null, sourceSetAt: 0,
+            }
+          }
           if (backend !== 'local') return { backend }
           const patch: Record<string, unknown> = { backend }
           if (s.utilityOp) Object.assign(patch, { utilityOp: null, mask: null, error: null })

@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { seedreamModelById } from '../../../api/byteplus/seedream'
+import { dataUrlToBlob } from '../../../hooks/useCloudCreate'
 import { motion } from 'framer-motion'
 import { Cpu, Sparkles, ImageDown, Maximize2, Download, Wand2, MonitorOff, AudioLines } from 'lucide-react'
 import { coldLoadHint } from '../../../lib/cold-load-notice'
@@ -185,7 +187,9 @@ async function downloadGalleryItem(item: GalleryItem): Promise<void> {
       url = (await refreshResultUrl(item.jobId)) ?? url
     }
     if (!url) throw new Error('no source available for this item')
-    const res = await fetch(url)
+    // An in-memory data: URL is decoded here: the desktop webview's content
+    // policy does not allow fetching data: URLs.
+    const res = url.startsWith('data:') ? new Response(dataUrlToBlob(url)) : await fetch(url)
     if (!res.ok) throw new Error(`fetch failed (${res.status})`)
     const ext = extFor(res.headers.get('content-type') ?? '', item.type)
     const bytes = new Uint8Array(await res.arrayBuffer())
@@ -211,6 +215,9 @@ function reconcileDims(item: GalleryItem, w: number, h: number) {
 }
 
 export function ResultView({ item, onFullscreen, onSendToEditor }: ResultProps) {
+  const seedream = seedreamModelById(item.model)
+  // No mask on the Seedream lane; the action just makes this image the source.
+  const byteplus = useCreateStore((s) => s.backend) === 'byteplus'
   const { src: url, onError } = useComfyMedia(item)
   const download = () => void downloadGalleryItem(item)
   const isVideo = item.type === 'video'
@@ -255,7 +262,7 @@ export function ResultView({ item, onFullscreen, onSendToEditor }: ResultProps) 
         )}
         <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
           {onSendToEditor && item.type === 'image' && !item.unavailable && (
-            <IconBtn title="Edit with mask" onClick={onSendToEditor}><Wand2 size={14} /></IconBtn>
+            <IconBtn title={byteplus ? 'Edit this image' : 'Edit with mask'} onClick={onSendToEditor}><Wand2 size={14} /></IconBtn>
           )}
           <IconBtn
             title={item.unavailable ? 'Download needs the local engine' : 'Download'}
@@ -274,11 +281,16 @@ export function ResultView({ item, onFullscreen, onSendToEditor }: ResultProps) 
           <>
             <span>{item.width}×{item.height}</span>
             <span>·</span>
-            <span>seed {item.seed}</span>
-            <span>·</span>
+            {/* Seedream takes no seed, so there is none to report. */}
+            {!seedream && (
+              <>
+                <span>seed {item.seed}</span>
+                <span>·</span>
+              </>
+            )}
           </>
         )}
-        <span className="truncate max-w-[280px]">{prettyModel(item.model)}</span>
+        <span className="truncate max-w-[280px]">{seedream ? seedream.label : prettyModel(item.model)}</span>
       </div>
      </div>
     </div>

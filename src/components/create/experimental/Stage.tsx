@@ -3,6 +3,8 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { UploadCloud, ImagePlus, Scissors, Wand2, Sparkles, X, Loader2, Download, AlertTriangle, Image as ImageIcon, Film } from 'lucide-react'
 import { useCreateStore, type GalleryItem } from '../../../stores/createStore'
 import { useCreateExp } from './CreateContext'
+import { ByteplusKeyCard } from './ByteplusControls'
+import { useByteplusKey } from '../../../hooks/useByteplusKey'
 import { INTENT_MAP } from './intents'
 import { GeneratingView, ResultView } from './OutputView'
 import { EmptyState } from '../ui/EmptyState'
@@ -49,7 +51,12 @@ export function Stage({ displayed, onOpenMaskEditor, onEditResult, onFullscreen 
   // so the capability is always ready. Only the local backend gates on the
   // node probe (which never runs without a local ComfyUI and would strand
   // cloud users on a dead "Open Model Manager" card).
-  const capReady = !meta.capability || backend === 'cloud' || !!caps[meta.capability]
+  const capReady = !meta.capability || backend !== 'local' || !!caps[meta.capability]
+  // The bring-your-own-key Seedream lane cannot run without a key, and says
+  // so here instead of after a failed Create. keyLoaded keeps the card from
+  // flashing while the keychain is still being read.
+  const byteplusKey = useByteplusKey()
+  const byteplusNeedsKey = backend === 'byteplus' && byteplusKey.keyLoaded && !byteplusKey.hasKey
   // Local model files missing for this intent (fresh PC): gate the stage on a
   // one-click starter-bundle card. connected === false also gates — the same
   // button installs ComfyUI itself first. connected === null (still probing)
@@ -96,12 +103,16 @@ export function Stage({ displayed, onOpenMaskEditor, onEditResult, onFullscreen 
   // and its error message live.
   const installRun = useSyncExternalStore(
     subscribeInstallRuns,
-    () => (meta.requiresModels ? getInstallRun(meta.requiresModels).running : false),
+    // Not on the Seedream lane: it needs no local files, so a bundle that
+    // happens to be downloading must not cover its stage with an install card.
+    () => (backend !== 'byteplus' && meta.requiresModels ? getInstallRun(meta.requiresModels).running : false),
   )
 
   let body: React.ReactNode
   if (isGenerating) {
     body = <GeneratingView />
+  } else if (byteplusNeedsKey) {
+    body = <ByteplusKeyCard />
   } else if (modelsMissing || installRun) {
     body = <ModelInstallCard kind={meta.requiresModels!} />
   } else if (meta.capability && !capReady) {
@@ -291,6 +302,10 @@ function SourcePreview({ onOpenMaskEditor }: { onOpenMaskEditor: () => void }) {
   const setMask = useCreateStore((s) => s.setMask)
   const intent = useCreateStore((s) => s.intent())
   const meta = INTENT_MAP[intent]
+  // Seedream edits by instruction over the whole image and is never sent a
+  // mask, so the mask button would be a dead control on that backend.
+  const byteplus = useCreateStore((s) => s.backend) === 'byteplus'
+  const allowsMask = meta.allowsMask && !byteplus
 
   // Zombie render: an intent switch drops the source in the same store update
   // that swaps this component out, but the child subscription can fire first.
@@ -313,7 +328,7 @@ function SourcePreview({ onOpenMaskEditor }: { onOpenMaskEditor: () => void }) {
           </button>
         </div>
         <div className="flex items-center gap-2 mt-4">
-          {meta.allowsMask && (
+          {allowsMask && (
             <Button variant="secondary" icon={Wand2} onClick={onOpenMaskEditor}>{mask ? 'Edit mask' : 'Paint mask'}</Button>
           )}
           <ChangeImageButton onChange={(r) => setSource(r)} />
@@ -322,7 +337,8 @@ function SourcePreview({ onOpenMaskEditor }: { onOpenMaskEditor: () => void }) {
           {meta.id === 'removebg' ? 'Hit Create to cut out the subject and export a transparent PNG.'
             : meta.id === 'upscale' ? 'Hit Create to upscale the image.'
             : meta.id === 'eraser' ? 'Paint a mask over the object to remove, then hit Create.'
-            : meta.allowsMask ? 'Leave the mask empty to restyle the whole image, or paint an area to change just that. Write your prompt below, then Create.'
+            : byteplus ? 'Describe the change below, then Create. Seedream edits the whole image from your instruction.'
+            : allowsMask ? 'Leave the mask empty to restyle the whole image, or paint an area to change just that. Write your prompt below, then Create.'
             : 'Describe the motion below, then Create.'}
         </p>
       </div>
